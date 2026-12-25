@@ -1,88 +1,98 @@
 # TubeNoad
 
-**TubeNoad** là ứng dụng desktop macOS & Windows viết bằng **Rust** (dùng `WKWebView` trên macOS và `WebView2` trên Windows qua `tao` + `wry`) giúp xem YouTube không quảng cáo nhưng vẫn giữ nguyên **100% giao diện (UI) và tính năng gốc của YouTube** (đăng nhập Google, đề xuất, bình luận, Shorts, Live Chat, 4K/HDR, Picture-in-Picture, điều khiển phím Media).
+**English** | [Tiếng Việt](README.vi.md)
 
-## Tải xuống (Bản build mới nhất)
+**TubeNoad** is a lightweight native desktop YouTube application for **macOS & Windows** written in **Rust** (using `WKWebView` on macOS and `WebView2` on Windows via `tao` + `wry`). It removes YouTube ads and skips sponsored segments while keeping **100% of YouTube's official UI and features** (Google Sign-In, recommendations, comments, Shorts, Live Chat, 4K/HDR, Picture-in-Picture, and hardware media keys).
 
-Mọi bản build mới từ GitHub Actions đều được tự động cập nhật trực tiếp vào 2 đường dẫn dưới đây:
+## Download (Latest Build)
 
-| Nền tảng | File tải xuống | Hướng dẫn nhanh |
+Every push to `main` automatically builds and updates the latest macOS and Windows packages via GitHub Actions:
+
+| Platform | Download | Quick Install |
 |---|---|---|
-| **macOS (Apple Silicon)** | [TubeNoad-macOS-arm64.zip](https://github.com/xxtris/tube-noad/releases/latest/download/TubeNoad-macOS-arm64.zip) | Giải nén, kéo `TubeNoad.app` vào `/Applications` |
-| **Windows (x64)** | [TubeNoad-Windows-x64.zip](https://github.com/xxtris/tube-noad/releases/latest/download/TubeNoad-Windows-x64.zip) | Giải nén và chạy `TubeNoad.exe` |
+| **macOS (Apple Silicon)** | [TubeNoad-macOS-arm64.zip](https://github.com/xxtris/tube-noad/releases/latest/download/TubeNoad-macOS-arm64.zip) | Unzip and drag `TubeNoad.app` into `/Applications` |
+| **Windows (x64)** | [TubeNoad-Windows-x64.zip](https://github.com/xxtris/tube-noad/releases/latest/download/TubeNoad-Windows-x64.zip) | Unzip and run `TubeNoad.exe` |
 
-> Xem tất cả các phiên bản tại [GitHub Releases](https://github.com/xxtris/tube-noad/releases).
+> View all releases at [GitHub Releases](https://github.com/xxtris/tube-noad/releases).
 
-## Kiến trúc & Cơ chế hoạt động
+## Architecture & How It Works
 
-1. **Tầng WebKit Native (`src/blocker.rs` + `assets/content_rules.json`):**
-   * Nạp `WKContentRuleList` trực tiếp vào `WKUserContentController` để ẩn banner, thẻ tài trợ và bật chế độ Fullscreen gốc.
-   * Không chặn cứng tên miền mạng ở tầng WebKit để tránh kích hoạt bẫy `onerror` Anti-Adblock của YouTube.
-2. **Tầng Lọc JSON & Chống Anti-Adblock (`assets/scripts/adblock_inject.js`):**
-   * Tiêm ở thời điểm `AtDocumentStart` (chạy trước JavaScript của YouTube).
-   * Dùng kỹ thuật `delete` đệ quy (tương tự `json-prune` của uBlock Origin) xóa các trường `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams` trên `ytInitialPlayerResponse`, `JSON.parse`, `Response.prototype.json`, `Response.prototype.text`.
-   * Ngụy trang `Function.prototype.toString` (`maskAsNative`) để vượt qua kiểm tra `[native code]` của YouTube.
-   * Cơ chế dự phòng (fallback): tự động tắt tiếng, tua nhanh, gửi chuỗi sự kiện click thật lên nút **Skip Ad**, khôi phục âm thanh sau quảng cáo và ẩn khung `snackbar-view-model` nếu xuất hiện.
-   * Ẩn thẻ Sponsored ngoài trang chủ/tìm kiếm cùng khung cha (`:has()`) để không để lại ô trống.
-3. **Tầng SponsorBlock (`src/sponsorblock.rs` + `assets/scripts/sponsorblock.js`):**
-   * Backend Rust gọi API `sponsor.ajay.app` bằng SHA-256 hash prefix (bảo vệ quyền riêng tư), cache trong bộ nhớ và gửi mốc thời gian qua IPC để tự động tua qua đoạn nhà tài trợ, tự quảng cáo, intro, outro.
-4. **Trải nghiệm bản địa & Theo dõi lỗi quảng cáo (`src/menu.rs`, `src/config.rs`, `src/tracker.rs`):**
-   * Thanh menu đầy đủ (Navigate, AdBlock toggles, Window), logo riêng trên Dock/Taskbar.
-   * **Tracking cục bộ (`ad_events.jsonl`):** Tự động ghi nhận sự kiện mỗi khi quảng cáo lọt qua (`ad_shown`), cảnh báo Anti-Adblock (`interruption_detected`, `enforcement_popup`) hoặc bị phạt delay > 4 giây (`playback_delay`) vào file cục bộ (`~/Library/Application Support/tubenoad/ad_events.jsonl` trên macOS, `%APPDATA%\tubenoad\ad_events.jsonl` trên Windows; xoay vòng tự động ở 2 MB). Mở/xóa trực tiếp từ menu **AdBlock**.
-   * Lưu cấu hình người dùng tại `~/Library/Application Support/tubenoad/config.json`.
+1. **WebKit Native Layer (`src/blocker.rs` + `assets/content_rules.json`):**
+   * Loads a native `WKContentRuleList` into `WKUserContentController` on macOS for fast cosmetic banner/ad-slot hiding and enables native element Fullscreen.
+   * Intentionally avoids hard network-level domain blocking in `WKContentRuleList` to prevent triggering YouTube's `onerror` anti-adblock bait probes.
+2. **JSON Pruning & Anti-Adblock Evasion (`assets/scripts/adblock_inject.js`):**
+   * Injected at `AtDocumentStart` before YouTube's own scripts initialize.
+   * Recursively deletes `adPlacements`, `playerAds`, `adSlots`, and `adBreakHeartbeatParams` (matching uBlock Origin's `json-prune` approach) across `ytInitialPlayerResponse`, `JSON.parse`, `Response.prototype.json`, `Response.prototype.text`, and `XMLHttpRequest.prototype.response`.
+   * Masks patched functions via `Function.prototype.toString` (`maskAsNative`) so native-code integrity checks pass.
+   * Fallback protection: automatically mutes, fast-forwards, clicks Skip buttons with full pointer/mouse events, restores audio afterward, hides Sponsored grid parent containers (`:has()`), and removes interruption snackbars (`<yt-ephemeral-actions>`, `<snackbar-view-model>`).
+3. **SponsorBlock Integration (`src/sponsorblock.rs` + `assets/scripts/sponsorblock.js`):**
+   * Async Rust backend queries `https://sponsor.ajay.app/api/skipSegments/{sha256_prefix}` using privacy-preserving SHA-256 hash prefixes with in-memory caching, and skips sponsor, self-promo, interaction, intro, and outro segments automatically.
+4. **Native Desktop Experience & Local Diagnostic Tracking (`src/menu.rs`, `src/config.rs`, `src/tracker.rs`):**
+   * Native macOS and Windows menu bars (`Cmd`/`Ctrl` shortcuts, AdBlock/SponsorBlock/Hide Shorts toggles) and custom Dock/Taskbar icons.
+   * **Local-only event log (`ad_events.jsonl`):** Records slipped ads (`ad_shown`), anti-adblock prompts (`interruption_detected`, `enforcement_popup`), and ≥ 4s playback stalls (`playback_delay`) locally for troubleshooting (`~/Library/Application Support/tubenoad/ad_events.jsonl` on macOS, `%APPDATA%\tubenoad\ad_events.jsonl` on Windows; auto-rotates at 2 MB). Nothing is sent to external servers.
 
-## Cấu trúc thư mục
+## Project Structure
 
 ```text
 TubeNoad/
 ├── Cargo.toml
-├── README.md
+├── build.rs                       # Embeds assets/icon.ico on Windows
+├── README.md                      # English documentation
+├── README.vi.md                   # Vietnamese documentation
+├── .github/workflows/build.yml    # Automated macOS & Windows CI/CD
 ├── docs/
-│   └── TROUBLESHOOTING.md         # Tổng hợp các lỗi đã gặp & cách xử lý
+│   ├── TROUBLESHOOTING.md         # Engineering notes & fixes (English)
+│   └── TROUBLESHOOTING.vi.md      # Engineering notes & fixes (Vietnamese)
+├── scripts/
+│   └── package_app.sh             # Builds & ad-hoc signs TubeNoad.app
 ├── assets/
-│   ├── icon.png                   # Icon trong suốt 1024x1024 (Dock runtime)
-│   ├── icon.icns                  # Bộ icon Retina macOS (.app bundle)
-│   ├── content_rules.json         # Quy tắc CSS WKContentRuleList
+│   ├── icon.png                   # 1024x1024 transparent PNG (macOS Dock)
+│   ├── icon.icns                  # Retina macOS icon (.app bundle)
+│   ├── icon.ico                   # Multi-size Windows icon (.exe)
+│   ├── content_rules.json         # WebKit CSS Content Blocker rules
 │   └── scripts/
-│       ├── adblock_inject.js      # Lọc JSON, chống Anti-Adblock & fallback skip
-│       └── sponsorblock.js        # Giao tiếp IPC & tua quảng cáo tài trợ
+│       ├── adblock_inject.js      # JSON pruning, anti-adblock & tracker
+│       └── sponsorblock.js        # IPC bridge & SponsorBlock skipper
 └── src/
-    ├── main.rs                    # Event loop, WebView, Dock icon, IPC, --test-url
-    ├── blocker.rs                 # Nạp WKContentRuleList qua objc2-web-kit
-    ├── sponsorblock.rs            # Client API SponsorBlock (reqwest + tokio)
-    ├── menu.rs                    # Thanh menu macOS (muda)
-    └── config.rs                  # Đọc/ghi cấu hình JSON
+    ├── main.rs                    # Event loop, WebView, IPC, --test-url
+    ├── blocker.rs                 # macOS WKContentRuleList loader
+    ├── sponsorblock.rs            # SponsorBlock API client (reqwest + tokio)
+    ├── tracker.rs                 # Local JSONL ad/anti-adblock logger
+    ├── menu.rs                    # Cross-platform menu bar (muda)
+    └── config.rs                  # Persistent JSON configuration
 ```
 
-## Hướng dẫn cài đặt, chạy & kiểm thử
+## Build, Test & Package
 
-### Yêu cầu
-* **macOS** (Apple Silicon / Intel — dùng `WKWebView` có sẵn) hoặc **Windows 10/11** (dùng WebView2 có sẵn)
-* Rust toolchain (`brew install rust` trên macOS hoặc `rustup`)
+### Prerequisites
+* **macOS** (Apple Silicon / Intel — built-in `WKWebView`) or **Windows 10/11** (built-in WebView2)
+* Rust toolchain (`brew install rust` on macOS or [rustup](https://rustup.rs))
 
-### Chạy ứng dụng
+### Run & Test
 ```bash
+cargo test
 cargo run --release
 ```
 
-### Đóng gói
+### Live Playback Diagnostic Mode
+Verify playback latency, ads, and anti-adblock prompts directly against a live YouTube video (auto-exits after 14–18s):
+```bash
+cargo build
+./target/debug/tubenoad --test-url 'https://www.youtube.com/watch?v=Ct6BUPvE2sM'
+./target/debug/tubenoad --test-url 'https://www.youtube.com/results?search_query=ok&hl=vi' --test-spa
+```
+
+### Package Locally
 * **macOS (`TubeNoad.app`):**
   ```bash
   ./scripts/package_app.sh
-  # Kết quả: dist/TubeNoad.app
+  # Output: dist/TubeNoad.app
   ```
 * **Windows (`TubeNoad.exe`):**
   ```powershell
   cargo build --release
-  # Kết quả: target\release\tubenoad.exe (đã nhúng icon assets/icon.ico & ẩn cửa sổ console)
+  # Output: target\release\tubenoad.exe
   ```
 
-### Tự động build qua GitHub Actions
-Workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) tự động chạy `cargo test` và đóng gói:
-* `TubeNoad-macOS-arm64.zip` (`TubeNoad.app` đã ký ad-hoc)
-* `TubeNoad-Windows-x64.zip` (`TubeNoad.exe`)
-
-Mỗi khi push tag dạng `v*` (ví dụ `git tag v0.1.0 && git push origin v0.1.0`), GitHub Actions sẽ tự động tạo **GitHub Release** đính kèm sẵn cả 2 bản cài đặt.
-
-## Tài liệu xử lý sự cố & kinh nghiệm kỹ thuật
-Xem chi tiết toàn bộ các vấn đề thực tế đã gặp (quảng cáo Sponsored SPA, cảnh báo *"Experiencing interruptions?"*, phạt delay 3–5 giây, tách nền icon macOS...) và cách khắc phục tại [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+## Troubleshooting & Technical Notes
+See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) ([Tiếng Việt](docs/TROUBLESHOOTING.vi.md)) for detailed root-cause analyses of every YouTube ad-blocking and anti-adblock issue solved in TubeNoad.

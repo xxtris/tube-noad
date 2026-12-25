@@ -1,67 +1,62 @@
-# TubeNoad — Tài liệu các vấn đề kỹ thuật & Cách xử lý
+# TubeNoad — Troubleshooting & Engineering Notes
 
-Tài liệu này ghi lại toàn bộ các lỗi thực tế đã phát sinh trong quá trình xây dựng và kiểm thử **TubeNoad** trên macOS (`WKWebView` + Rust), nguyên nhân gốc và cách giải quyết đã được kiểm chứng bằng số liệu đo trực tiếp.
+**English** | [Tiếng Việt](TROUBLESHOOTING.vi.md)
 
----
-
-## Vấn đề 1: Quảng cáo video & màn hình tĩnh "Sponsored" (end-card) vẫn lọt qua khi chuyển video
-
-### Triệu chứng
-* Khi mở video từ trang tìm kiếm/đề xuất (SPA navigation), trình phát vẫn hiển thị màn hình quảng cáo tĩnh (*"Sponsored / Visit site"*) kèm nút **Skip >|** dù đã lọc `ytInitialPlayerResponse`.
-
-### Nguyên nhân gốc
-1. Khi điều hướng nội bộ (SPA), YouTube tải dữ liệu video qua `fetch` (`Response.prototype.text()` / `.json()`) hoặc `XMLHttpRequest` và bọc `adPlacements` / `playerAds` sâu bên trong mảng hoặc object con (`playerResponse`, `response`, `contents`), nên bộ lọc chỉ kiểm tra ở tầng ngoài cùng bị sót.
-2. Màn hình quảng cáo tĩnh/end-card không phải lúc nào cũng mang class `.ad-showing` mà có thể dùng `.ad-interrupting` hoặc `.ytp-ad-player-overlay`.
-3. Nút **Skip** có nhiều biến thể selector và đôi khi bỏ qua lệnh `.click()` đơn thuần nếu không có chuỗi sự kiện chuột.
-
-### Cách xử lý (`assets/scripts/adblock_inject.js`)
-* Viết hàm đệ quy `pruneAdsDeep(node)` quét sâu các khóa lồng nhau trên cả `ytInitialPlayerResponse`, `JSON.parse`, `Response.prototype.json` và `Response.prototype.text`.
-* Mở rộng nhận diện trạng thái quảng cáo (`ad-showing`, `ad-interrupting`, `.ytp-ad-player-overlay`, `.ytp-skip-ad-button`, `.ytp-ad-visit-advertiser-button`).
-* Mô phỏng chuỗi sự kiện thật (`pointerdown` → `mousedown` → `pointerup` → `mouseup` → `click`) và tự động lưu/khôi phục trạng thái `video.muted` + `playbackRate` ngay khi quảng cáo kết thúc.
+This document records the real-world technical issues encountered while building and testing **TubeNoad** on macOS (`WKWebView` + Rust) and Windows (`WebView2` + Rust), along with their root causes and verified fixes.
 
 ---
 
-## Vấn đề 2: Thông báo "Experiencing interruptions?" và bị phạt delay 3–5 giây mỗi lần mở video
+## Issue 1: Video Ads & Static "Sponsored" End-Cards Slipping Through on SPA Navigation
 
-### Triệu chứng
-* Mỗi khi mở một video mới, trình phát bị treo 3–5 giây, đôi khi reset `currentTime` về `0.00` ở trạng thái `ad-created paused-mode`, và hiện khung đen *"Experiencing interruptions? Find out why"* ở góc dưới màn hình.
+### Symptom
+* Navigating to a video from search results or recommendations (SPA navigation) still displayed a full-player static "Sponsored / Visit site" ad screen with a **Skip >|** button even when `ytInitialPlayerResponse` was pruned.
 
-### Nguyên nhân gốc (kiểm chứng bằng `--test-url`)
-1. **Gán mảng rỗng `[]` thay vì xóa khóa (`delete`):** Khi gán `adPlacements = []`, `playerAds = []`, `adSlots = []`, trình phát YouTube vẫn nhìn thấy sự tồn tại của thuộc tính quảng cáo, khởi tạo trạng thái `ad-created`, rồi chờ hết thời lượng quảng cáo ảo trước khi phát (hoặc đứng luôn ở `t=0.00`).
-2. **Chặn cứng tầng mạng (`WKContentRuleList`) & giả lập `{}` cho `fetch`/`XHR`:** YouTube nhúng thẻ `<script>`/`<img>` mồi tới `doubleclick.net`, `googlesyndication.com`, `/youtubei/v1/log_event`, `/api/stats/atr`. Khi WebKit trả lỗi mạng (`onerror`) hoặc `fetch`/`XHR` trả về `{}` giả lập, YouTube lập tức nhận diện có Adblock và kích hoạt phạt delay + hiện cảnh báo.
-3. **Phát hiện monkey-patch qua `Function.prototype.toString`:** Khi ghi đè trực tiếp `JSON.parse`, `Response.prototype.json/text`, YouTube có thể kiểm tra `.toString()` không chứa `[native code]`.
-4. **Thẻ DOM mới của thông báo:** YouTube chuyển thông báo sang web component `<yt-ephemeral-actions class="ytEphemeralActionsHost">` bọc `<snackbar-view-model>` (`.snackbarViewModelHost` / `.snackbarViewModelEngagementBarWrapper`) thay vì `tp-yt-paper-toast` cũ; bản tiếng Việt hiển thị chuỗi *"Bạn đang gặp sự cố gây gián đoạn?"* và không có thẻ `<a>` bên trong.
+### Root Cause
+1. During SPA navigation, YouTube fetches player payloads via `fetch` (`Response.prototype.text()` / `.json()`) or `XMLHttpRequest` (`responseType = 'json'`, which bypasses `JSON.parse`), and nests `adPlacements` / `playerAds` inside child objects (`playerResponse`, `response`, `contents`, `onResponseReceivedEndpoints`).
+2. End-card ads may use `.ad-interrupting` or `.ytp-ad-player-overlay` instead of `.ad-showing`.
+3. Modern skip buttons can ignore synthetic `.click()` unless a full pointer/mouse event sequence is dispatched.
 
-### Cách xử lý đã kiểm chứng
-1. **Dùng `delete node[key]`** cho `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams`, `adBreakParams`, `adParams` (giống cơ chế `json-prune` của uBlock Origin), kể cả trên `XMLHttpRequest.prototype.response` cho SPA `responseType = 'json'`.
-2. **Ngụy trang `[native code]`** bằng `WeakMap` + `Function.prototype.toString` (`maskAsNative`) cho mọi hàm native bị hook.
-3. **Chỉ giữ luật CSS trong `assets/content_rules.json`** (không chặn cứng mạng với `doubleclick.net`, `googlesyndication.com`, `/youtubei/v1/log_event`, `/api/stats/atr`, và **không** ẩn `#player-ads`).
-4. **Ẩn trực tiếp bằng CSS & JS** các thẻ `<yt-ephemeral-actions>`, `.ytEphemeralActionsHost`, `<snackbar-view-model>` và `.snackbarViewModelEngagementBarWrapper` (khớp cả từ khóa `"gián đoạn"` cho tiếng Việt).
-
-### Kết quả đo thực tế (video `Ct6BUPvE2sM`)
-* **Trước khi sửa:** `[+2344ms]` phát tạm → `[+7730ms]` hiện `SNACKBAR-VIEW-MODEL` → `[+12502ms]` bị dừng về `t=0.00` (`ad-created`, `paused-mode`).
-* **Sau khi sửa:** `[+1956ms]` bắt đầu phát mượt → `[+12502ms]` đang phát ở `t=11.25s`, `ad=false`, `interrupt=false`, không có `ad-created`.
+### Verified Fix (`assets/scripts/adblock_inject.js`)
+* Implemented deep recursive pruning (`pruneAdsDeep`) across `ytInitialPlayerResponse`, `JSON.parse`, `Response.prototype.json`, `Response.prototype.text`, and `XMLHttpRequest.prototype.response`.
+* Expanded active-ad detection (`ad-showing`, `ad-interrupting`, `.ytp-ad-player-overlay`, `.ytp-skip-ad-button`, `.ytp-ad-visit-advertiser-button`).
+* Dispatched full pointer/mouse click sequences (`pointerdown` → `mousedown` → `pointerup` → `mouseup` → `click`) and saved/restored `video.muted` and `playbackRate` after ads end.
 
 ---
 
-## Vấn đề 3: SponsorBlock tua nhầm khi quảng cáo đang chạy
+## Issue 2: "Experiencing interruptions?" Prompt & 3–5s Playback Penalty
 
-### Triệu chứng
-* Khi quảng cáo dự phòng chưa kịp bị skip, SponsorBlock đọc `video.currentTime` của chính video quảng cáo (trùng mốc `intro` của video chính) và hiện thông báo `"Đã bỏ qua: intro"` đè lên màn hình quảng cáo.
+### Symptom
+* Opening a video caused a 3–5 second stall (sometimes resetting `currentTime` to `0.00` in `ad-created paused-mode`) and displayed an *"Experiencing interruptions? Find out why"* (Vietnamese: *"Bạn đang gặp sự cố gây gián đoạn?"*) banner.
 
-### Cách xử lý (`assets/scripts/sponsorblock.js`)
-* Xuất hàm kiểm tra `window.__YT_MAC_IS_AD_ACTIVE__()` từ `adblock_inject.js`.
-* Trong `checkAndSkip()` của SponsorBlock, thoát sớm nếu `window.__YT_MAC_IS_AD_ACTIVE__()` trả về `true`.
+### Root Causes (Verified via `--test-url` & `--test-spa`)
+1. **Assigning `[]` instead of `delete`:** Setting `adPlacements = []`, `playerAds = []`, or `adSlots = []` leaves the property present, causing YouTube's player to enter `ad-created` and wait for a phantom ad slot.
+2. **Hard network blocking in `WKContentRuleList` & `#player-ads` CSS hiding:** Blocking `doubleclick.net`, `googlesyndication.com`, `/youtubei/v1/log_event`, or `/api/stats/atr` at the network layer triggers `<script>`/`<img>` `onerror` bait checks; hiding `#player-ads` triggers computed-style anti-adblock checks.
+3. **Monkey-patch detection via `Function.prototype.toString`:** Overwriting `JSON.parse` or `Response.prototype.*` without preserving `[native code]` in `.toString()` is detectable.
+4. **New web-component toast container:** YouTube renders the interruption banner inside `<yt-ephemeral-actions class="ytEphemeralActionsHost">` wrapping `<snackbar-view-model>` (`.snackbarViewModelEngagementBarWrapper`) with localized text and no `<a>` link.
+
+### Verified Fix
+1. Always `delete` `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams`, `adBreakParams`, and `adParams` (matching uBlock Origin's `json-prune`).
+2. Mask all patched native functions using a `WeakMap` + `Function.prototype.toString` (`maskAsNative`).
+3. Keep `assets/content_rules.json` cosmetic-only (`css-display-none`) and **never** hide `#player-ads`.
+4. Hide `<yt-ephemeral-actions>`, `.ytEphemeralActionsHost`, `<snackbar-view-model>`, and `.snackbarViewModelEngagementBarWrapper` via CSS & JS (matching both English `"experiencing interruptions"` and Vietnamese `"gián đoạn"`).
+
+### Measured Before / After (`Ct6BUPvE2sM`)
+* **Before:** `[+2344ms]` brief start → `[+7730ms]` `SNACKBAR-VIEW-MODEL` → `[+12502ms]` stalled at `t=0.00` (`ad-created`, `paused-mode`).
+* **After:** `[+1956ms]` playback starts smoothly → `[+12502ms]` playing at `t=11.25s`, `ad=false`, `interrupt=false`, no `ad-created`.
 
 ---
 
-## Vấn đề 4: Thẻ "Sponsored" ngoài trang chủ để lại ô trống trên lưới video
+## Issue 3: SponsorBlock Triggering During Active Ads
 
-### Triệu chứng
-* Khi chỉ ẩn `ytd-ad-slot-renderer` bằng `display: none`, phần tử bọc ngoài `ytd-rich-item-renderer` vẫn chiếm diện tích trên grid trang chủ YouTube.
+### Fix (`assets/scripts/sponsorblock.js`)
+* Exposed `window.__YT_MAC_IS_AD_ACTIVE__()` from `adblock_inject.js` and gated SponsorBlock's `checkAndSkip()` so it never seeks during an active ad.
 
-### Cách xử lý
-* Tiêm CSS dùng bộ chọn `:has()` trong `adblock_inject.js`:
+---
+
+## Issue 4: Empty Grid Slots Left by Hidden Sponsored Cards
+
+### Fix
+* Added CSS `:has()` rules in `adblock_inject.js` to collapse the parent grid item:
   ```css
   ytd-rich-item-renderer:has(ytd-ad-slot-renderer),
   ytd-rich-item-renderer:has(ad-slot-renderer) {
@@ -71,36 +66,24 @@ Tài liệu này ghi lại toàn bộ các lỗi thực tế đã phát sinh tro
 
 ---
 
-## Vấn đề 5: Quy trình kiểm thử khách quan thay vì phỏng đoán
+## Issue 5: Live Diagnostic Verification (`--test-url` & `--test-spa`)
 
-### Vấn đề
-* Thay đổi script chặn quảng cáo mà chỉ nhìn code rất khó biết YouTube có phạt delay ngầm hay đổi thẻ DOM hay không.
-
-### Cách xử lý (`src/main.rs`)
-* Tích hợp cờ CLI `--test-url <URL>` cùng kênh IPC `debug_log`:
-  * Đo chính xác thời gian từ lúc mở trang tới khi `video.currentTime > 0.5`.
-  * Ghi nhận mọi sự kiện `AD_SHOWING`, `INTERRUPTION_DETECTED` (kèm tên thẻ DOM thực tế) và `FINAL_STATE` (kiểm tra `playerClass`, `currentTime`, `readyState`) rồi tự thoát sau 14 giây.
+### Solution (`src/main.rs`)
+* Added `--test-url <URL>` and `--test-spa` CLI flags backed by a `debug_log` IPC channel to measure exact time-to-play, active ad states, and interruption DOM elements automatically before auto-exiting.
 
 ---
 
-## Vấn đề 6: Xử lý logo macOS (tách nền trắng & hiển thị icon trên Dock)
+## Issue 6: Custom macOS & Windows Icons
 
-### Vấn đề
-1. Ảnh logo gốc dạng `.jpg` có nền trắng ngoài tấm khiên; nếu xóa trắng toàn ảnh sẽ làm thủng luôn nền trắng bên trong tấm khiên.
-2. Khi chạy binary Rust trực tiếp (`cargo run`) mà chưa đóng gói `.app`, macOS Dock hiển thị icon mặc định của terminal thay vì logo app.
-
-### Cách xử lý
-1. Dùng thuật toán **BFS flood-fill từ 4 cạnh ảnh** (CoreGraphics / Swift) để chỉ làm trong suốt phần nền trắng bao ngoài, giữ nguyên 100% chi tiết màu trắng bên trong khiên, rồi căn giữa vào khung `1024×1024` (lề 6%) xuất ra `assets/icon.png`.
-2. Dùng `sips` + `iconutil` sinh đủ kích thước Retina vào `assets/icon.icns` và khai báo `icon = ["assets/icon.icns"]` trong `Cargo.toml`.
-3. Gắn icon runtime trên Dock trong `src/main.rs` qua `objc2-app-kit`:
-   ```rust
-   NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image));
-   ```
+### Solution
+1. Used edge BFS flood-fill (Swift/CoreGraphics) to remove only the outer white background while preserving inner white shield details, exporting a padded 1024×1024 transparent `assets/icon.png`.
+2. Generated Retina `assets/icon.icns` (`sips` + `iconutil`) for `TubeNoad.app` and multi-size `assets/icon.ico` (`16`–`256px`) embedded via `build.rs` (`winresource`) for `TubeNoad.exe`.
+3. Set the runtime macOS Dock icon via `NSApplication::sharedApplication(mtm).setApplicationIconImage(...)`.
 
 ---
 
-## Vấn đề 7: Google Login bị chặn hoặc thiếu phím tắt Copy/Paste trong `WKWebView`
+## Issue 7: Google Sign-In & Copy/Paste in `WKWebView`
 
-### Nguyên nhân & Cách xử lý
-* **Google OAuth:** Đặt `User-Agent` chuẩn Safari macOS (`Version/18.0 Safari/605.1.15`) trong `WebViewBuilder::with_user_agent` để Google không chặn đăng nhập.
-* **Copy/Paste (`Cmd+C`, `Cmd+V`, `Cmd+A`):** Trên macOS, `WKWebView` yêu cầu ứng dụng phải khai báo `Edit` submenu chuẩn với các `PredefinedMenuItem` (`cut`, `copy`, `paste`, `select_all`, `undo`, `redo`) trong `muda` thì phím tắt chỉnh sửa văn bản mới hoạt động.
+### Solution
+* Set standard platform `User-Agent` strings (Safari on macOS, Chrome on Windows) so Google OAuth works cleanly.
+* Registered a standard macOS `Edit` submenu (`PredefinedMenuItem::{undo,redo,cut,copy,paste,select_all}`) in `muda` so `Cmd+C`/`Cmd+V`/`Cmd+A` work inside YouTube search and comments.
