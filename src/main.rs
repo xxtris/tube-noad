@@ -247,14 +247,36 @@ fn main() -> wry::Result<()> {
             const v = document.querySelector('video.html5-main-video');
             const p = document.querySelector('#movie_player');
             const errEl = document.querySelector('.ytp-error, .ytp-error-content-wrap-reason, ytd-playability-error-supported-renderers');
-            log('DOM_4S url=' + location.href + ' ready=' + document.readyState + ' title=' + JSON.stringify(document.title) + ' bodyLen=' + (document.body ? document.body.innerText.length : -1) + ' items=' + document.querySelectorAll('ytd-rich-item-renderer').length + ' pClass=' + JSON.stringify(p ? p.className : 'none') + ' vSrc=' + JSON.stringify(v ? (v.src || '').slice(0, 80) : 'none') + ' vErr=' + (v && v.error ? v.error.code + ':' + v.error.message : 'none') + ' vReady=' + (v ? v.readyState : -1) + ' vNet=' + (v ? v.networkState : -1) + ' vPaused=' + (v ? v.paused : 'none') + ' vCur=' + (v ? v.currentTime.toFixed(2) : -1) + ' pState=' + (p && p.getPlayerState ? p.getPlayerState() : 'none') + ' errTxt=' + JSON.stringify(errEl ? errEl.innerText.trim().slice(0, 180) : ''));
+            const chatFrame = document.querySelector('ytd-live-chat-frame');
+            const chatIframe = document.querySelector('iframe#chatframe, ytd-live-chat-frame iframe');
+            let iframeInfo = 'none';
+            if (chatIframe) {{
+              const r = chatIframe.getBoundingClientRect();
+              let innerLen = -1;
+              let innerHref = 'cross-origin';
+              try {{
+                innerHref = chatIframe.contentWindow ? chatIframe.contentWindow.location.href : 'no-cw';
+                innerLen = chatIframe.contentDocument && chatIframe.contentDocument.body ? chatIframe.contentDocument.body.innerText.length : -2;
+              }} catch (e) {{ innerHref = 'err:' + e.message; }}
+              iframeInfo = `src=${{(chatIframe.src || '').slice(0, 80)}} w=${{Math.round(r.width)}} h=${{Math.round(r.height)}} innerHref=${{innerHref.slice(0, 80)}} innerLen=${{innerLen}}`;
+            }}
+            log('DOM_4S url=' + location.href + ' chatHost=' + (chatFrame ? 'yes collapsed=' + chatFrame.hasAttribute('collapsed') + ' hidden=' + chatFrame.hidden : 'no') + ' chatIframe=' + iframeInfo + ' vReady=' + (v ? v.readyState : -1) + ' pState=' + (p && p.getPlayerState ? p.getPlayerState() : 'none') + ' errTxt=' + JSON.stringify(errEl ? errEl.innerText.trim().slice(0, 120) : ''));
           }}, 4000);
           setTimeout(() => {{
             const hv = document.getElementById('__yt_mac_hybrid_video__');
             const v = hv || document.querySelector('video.html5-main-video');
             const p = document.querySelector('#movie_player');
             const errEl = document.querySelector('.ytp-error, .ytp-error-content-wrap-reason, ytd-playability-error-supported-renderers');
-            log('FINAL_STATE mode=' + (hv ? 'HYBRID' : 'NATIVE') + ' url=' + location.pathname + ' title=' + JSON.stringify(document.title) + ' playing=' + loggedPlay + ' ad=' + loggedAd + ' interrupt=' + loggedInterrupt + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' readyState=' + (v ? v.readyState : -1) + ' vNet=' + (v ? v.networkState : -1) + ' vErr=' + (v && v.error ? v.error.code : 'none') + ' pState=' + (p && p.getPlayerState ? p.getPlayerState() : 'none') + ' errTxt=' + JSON.stringify(errEl ? errEl.innerText.trim().slice(0, 180) : ''));
+            const chatIframe = document.querySelector('iframe#chatframe, ytd-live-chat-frame iframe');
+            let chatLen = -1;
+            let chatHref = 'none';
+            if (chatIframe) {{
+              try {{
+                chatHref = chatIframe.contentWindow ? chatIframe.contentWindow.location.href.slice(0, 50) : 'no-cw';
+                chatLen = chatIframe.contentDocument && chatIframe.contentDocument.body ? chatIframe.contentDocument.body.innerText.length : -2;
+              }} catch (e) {{ chatHref = 'err'; }}
+            }}
+            log('FINAL_STATE mode=' + (hv ? 'HYBRID' : 'NATIVE') + ' url=' + location.pathname + ' playing=' + loggedPlay + ' ad=' + loggedAd + ' interrupt=' + loggedInterrupt + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' readyState=' + (v ? v.readyState : -1) + ' pState=' + (p && p.getPlayerState ? p.getPlayerState() : 'none') + ' chatHref=' + chatHref + ' chatLen=' + chatLen + ' errTxt=' + JSON.stringify(errEl ? errEl.innerText.trim().slice(0, 120) : ''));
           }}, {final_ms});
         }})();
         "#,
@@ -292,12 +314,15 @@ fn main() -> wry::Result<()> {
         .with_autoplay(true)
         .with_devtools(cfg!(debug_assertions))
         .with_new_window_req_handler(move |url| {
-            // Never hijack the main window for Google/YouTube auth helper frames or live_chat frames
-            if url.contains("accounts.youtube.com")
+            // Note: on macOS (wry WKWebView), new_window_req_handler is invoked for ALL non-main-frame
+            // navigations (including <iframe> loads). Returning true allows the iframe to load normally.
+            if url.starts_with("about:")
+                || url.starts_with("https://www.youtube.com/live_chat")
+                || url.starts_with("https://www.youtube.com/embed/")
+                || url.contains("accounts.youtube.com")
                 || url.contains("accounts.google.com")
-                || url.contains("/live_chat")
             {
-                return false;
+                return true;
             }
             let is_youtube_app = url.starts_with("https://music.youtube.com")
                 || url.starts_with("https://www.youtubekids.com")
