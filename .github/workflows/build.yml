@@ -75,7 +75,7 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [build-macos, build-windows]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
@@ -83,9 +83,12 @@ jobs:
         with:
           path: artifacts
 
-      - name: Create GitHub Release
+      - name: Publish Release Assets
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'latest' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && format('TubeNoad {0}', github.ref_name) || 'TubeNoad (Latest Build)' }}
+          make_latest: true
           generate_release_notes: true
           files: |
             artifacts/TubeNoad-macOS-arm64/TubeNoad-macOS-arm64.zip

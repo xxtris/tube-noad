@@ -1,6 +1,17 @@
 # TubeNoad
 
-**TubeNoad** là ứng dụng desktop macOS viết bằng **Rust** (dùng `WKWebView` qua `tao` + `wry` + `objc2-web-kit`) giúp xem YouTube không quảng cáo nhưng vẫn giữ nguyên **100% giao diện (UI) và tính năng gốc của YouTube** (đăng nhập Google, đề xuất, bình luận, Shorts, Live Chat, 4K/HDR, Picture-in-Picture, điều khiển phím Media).
+**TubeNoad** là ứng dụng desktop macOS & Windows viết bằng **Rust** (dùng `WKWebView` trên macOS và `WebView2` trên Windows qua `tao` + `wry`) giúp xem YouTube không quảng cáo nhưng vẫn giữ nguyên **100% giao diện (UI) và tính năng gốc của YouTube** (đăng nhập Google, đề xuất, bình luận, Shorts, Live Chat, 4K/HDR, Picture-in-Picture, điều khiển phím Media).
+
+## Tải xuống (Bản build mới nhất)
+
+Mọi bản build mới từ GitHub Actions đều được tự động cập nhật trực tiếp vào 2 đường dẫn dưới đây:
+
+| Nền tảng | File tải xuống | Hướng dẫn nhanh |
+|---|---|---|
+| **macOS (Apple Silicon)** | [TubeNoad-macOS-arm64.zip](https://github.com/xxtris/tube-noad/releases/latest/download/TubeNoad-macOS-arm64.zip) | Giải nén, kéo `TubeNoad.app` vào `/Applications` |
+| **Windows (x64)** | [TubeNoad-Windows-x64.zip](https://github.com/xxtris/tube-noad/releases/latest/download/TubeNoad-Windows-x64.zip) | Giải nén và chạy `TubeNoad.exe` |
+
+> Xem tất cả các phiên bản tại [GitHub Releases](https://github.com/xxtris/tube-noad/releases).
 
 ## Kiến trúc & Cơ chế hoạt động
 
