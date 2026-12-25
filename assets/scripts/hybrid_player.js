@@ -371,7 +371,10 @@
         transition: opacity 0.12s ease;
         font-family: "YouTube Noto", Roboto, Arial, Helvetica, sans-serif;
       }
-      #movie_player:has(#__yt_mac_hybrid_root__) > :not(#__yt_mac_hybrid_root__) {
+      /* Hide YouTube chrome/watermarks/spinners while Fast Player is active,
+         but keep .html5-video-container visible underneath so crossfade dissolves
+         directly onto the live native video frame with ZERO black flash! */
+      #movie_player:has(#__yt_mac_hybrid_root__) > :not(#__yt_mac_hybrid_root__):not(.html5-video-container) {
         visibility: hidden !important;
         opacity: 0 !important;
         pointer-events: none !important;
