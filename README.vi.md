@@ -32,7 +32,7 @@ Mọi bản build mới từ GitHub Actions đều được tự động cập n
 3. **Tầng SponsorBlock (`src/sponsorblock.rs` + `assets/scripts/sponsorblock.js`):**
    * Backend Rust gọi API `sponsor.ajay.app` bằng SHA-256 hash prefix (bảo vệ quyền riêng tư), cache trong bộ nhớ và tự động tua qua các đoạn nhà tài trợ, tự quảng cáo, nhắc tương tác, intro, outro.
 4. **Trải nghiệm bản địa & Theo dõi lỗi cục bộ (`src/menu.rs`, `src/config.rs`, `src/tracker.rs`):**
-   * Thanh menu macOS/Windows đầy đủ (`Cmd`/`Ctrl`, bật/tắt AdBlock, SponsorBlock, Ẩn Shorts) và logo riêng trên Dock/Taskbar.
+   * Thanh menu macOS/Windows đầy đủ (`Cmd`/`Ctrl`, bật/tắt AdBlock, SponsorBlock, Fast Player, Ẩn Shorts), hỗ trợ mở trực tiếp **YouTube Music / YouTube Kids / YouTube Studio** trong app kèm nút **Back / Forward** trên thanh điều hướng, logo riêng trên Dock/Titlebar/Taskbar, và lưu profile WebView2 cố định tại `%APPDATA%\tubenoad\webview2` trên Windows.
    * **Tracking cục bộ (`ad_events.jsonl`):** Tự động ghi nhận sự kiện mỗi khi quảng cáo lọt qua (`ad_shown`), cảnh báo Anti-Adblock (`interruption_detected`, `enforcement_popup`) hoặc bị trễ phát ≥ 4 giây (`playback_delay`) vào file cục bộ (`~/Library/Application Support/tubenoad/ad_events.jsonl` trên macOS, `%APPDATA%\tubenoad\ad_events.jsonl` trên Windows; xoay vòng tự động ở 2 MB). Không gửi dữ liệu ra máy chủ bên ngoài.
 
 ## Hướng dẫn cài đặt, chạy & đóng gói

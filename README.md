@@ -32,7 +32,7 @@ Every push to `main` automatically builds and updates the latest macOS and Windo
 3. **SponsorBlock Integration (`src/sponsorblock.rs` + `assets/scripts/sponsorblock.js`):**
    * Async Rust backend queries `https://sponsor.ajay.app/api/skipSegments/{sha256_prefix}` using privacy-preserving SHA-256 hash prefixes with in-memory caching, and skips sponsor, self-promo, interaction, intro, and outro segments automatically.
 4. **Native Desktop Experience & Local Diagnostic Tracking (`src/menu.rs`, `src/config.rs`, `src/tracker.rs`):**
-   * Native macOS and Windows menu bars (`Cmd`/`Ctrl` shortcuts, AdBlock/SponsorBlock/Hide Shorts toggles) and custom Dock/Taskbar icons.
+   * Native macOS and Windows menu bars (`Cmd`/`Ctrl` shortcuts, AdBlock/SponsorBlock/Hybrid Player/Hide Shorts toggles), in-app navigation for **YouTube Music / YouTube Kids / YouTube Studio** with availability-aware **Back / Forward** header buttons, custom Dock/Titlebar/Taskbar icons, and a persistent Windows WebView2 profile in `%APPDATA%\tubenoad\webview2`.
    * **Local-only event log (`ad_events.jsonl`):** Records slipped ads (`ad_shown`), anti-adblock prompts (`interruption_detected`, `enforcement_popup`), and ≥ 4s playback stalls (`playback_delay`) locally for troubleshooting (`~/Library/Application Support/tubenoad/ad_events.jsonl` on macOS, `%APPDATA%\tubenoad\ad_events.jsonl` on Windows; auto-rotates at 2 MB). Nothing is sent to external servers.
 
 ## Project Structure
@@ -51,15 +51,18 @@ TubeNoad/
 │   └── package_app.sh             # Builds & ad-hoc signs TubeNoad.app
 ├── assets/
 │   ├── icon.png                   # 1024x1024 transparent PNG (macOS Dock)
+│   ├── icon_256.png               # 256x256 RGBA PNG (Windows Titlebar/Taskbar)
 │   ├── icon.icns                  # Retina macOS icon (.app bundle)
-│   ├── icon.ico                   # Multi-size Windows icon (.exe)
+│   ├── icon.ico                   # Multi-size Windows icon (.exe Explorer)
 │   ├── content_rules.json         # WebKit CSS Content Blocker rules
 │   └── scripts/
-│       ├── adblock_inject.js      # JSON pruning, anti-adblock & tracker
+│       ├── adblock_inject.js      # JSON pruning, anti-adblock, nav & tracker
+│       ├── hybrid_player.js       # MSE + sidx Fast Player & seamless handoff
 │       └── sponsorblock.js        # IPC bridge & SponsorBlock skipper
 └── src/
     ├── main.rs                    # Event loop, WebView, IPC, --test-url
     ├── blocker.rs                 # macOS WKContentRuleList loader
+    ├── innertube.rs               # Rust IOS InnerTube extractor & chunk proxy
     ├── sponsorblock.rs            # SponsorBlock API client (reqwest + tokio)
     ├── tracker.rs                 # Local JSONL ad/anti-adblock logger
     ├── menu.rs                    # Cross-platform menu bar (muda)

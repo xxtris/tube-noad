@@ -112,3 +112,61 @@ This document records the real-world technical issues encountered while building
 * **Fullscreen / Theater / CC persistence:** Instead of calling `root.requestFullscreen()`, trigger YouTube's native `.ytp-fullscreen-button`, `.ytp-size-button`, and `.ytp-subtitles-button` so `ytd-watch-flexy` stays 100% synchronized before and after handoff.
 * **Memory leak prevention:** Clear `window.__YT_MAC_HYBRID_SEEK__ = null`, explicitly `abort()` / `removeSourceBuffer()` / `endOfStream()` on MSE `SourceBuffer`s, cancel `activeLockTimer` & `activeCrossfadeRaf` on teardown, and evict/cap Rust's `InnerTubeClient` cache to 64 entries.
 
+---
+
+## Issue 10: Google Sign-In Blocked & Blank White Page on Launch
+
+### Root Cause
+1. Injected scripts were running on `accounts.google.com` during OAuth login, interfering with Google's BotGuard/Trusted Types checks.
+2. In `wry` 0.47 on macOS (`WKWebView`), `with_new_window_req_handler` is invoked for **every non-main-frame navigation** (including hidden `<iframe>` loads). Matching `url.contains("youtube.com")` hijacked YouTube's hidden `accounts.youtube.com/accounts/CheckConnection` iframe and loaded that blank frame into the main window.
+
+### Verified Solution
+* Scope all injected scripts strictly to `youtube.com` / `youtubekids.com` (`if (!/(^|\.)youtube\.com$|(^|\.)youtubekids\.com$/.test(location.hostname)) return;`) so `accounts.google.com` stays 100% untouched.
+* Return `true` in `with_new_window_req_handler` for `accounts.youtube.com`, `accounts.google.com`, and `about:` so auth helper iframes load normally without hijacking the main window.
+
+---
+
+## Issue 11: YouTube Music / YouTube Kids Navigation & Back/Forward UI Buttons
+
+### Solution
+* Hook `window.open` (strictly for top-level `_blank` calls to another YouTube family host) and capture-phase `<a>` clicks so **YouTube Music**, **YouTube Kids**, and **YouTube Studio** open in-app.
+* Mount availability-aware **Back (`←`) / Forward (`→`)** buttons cleanly per site: flanking the YouTube logo in `ytd-masthead #start` on `www.youtube.com`, inline inside `ytmusic-nav-bar .left-content` on YouTube Music (so bottom player controls are never obscured), and top-center on YouTube Kids.
+
+---
+
+## Issue 12: Video Reloads When Expanding from Miniplayer
+
+### Root Cause
+Leaving `/watch` cleared `handedOffVideoId`, so clicking Expand on YouTube's Miniplayer (`ytd-miniplayer[active]`) caused Fast Player to treat the already-playing video as brand new and reload it.
+
+### Solution (`assets/scripts/hybrid_player.js`)
+* Preserve `handedOffVideoId` while `ytd-miniplayer[active]` is present.
+* Before launching Fast Player, check whether native `#movie_player` is already loaded and playing the target `video_id` (`readyState >= 2 && currentTime > 0.3 && !isNativeAd`) and skip Fast Player if so.
+
+---
+
+## Issue 13: Live Stream Hijacked to `/live_chat` & Missing Live Chat Panel
+
+### Root Cause
+1. `window.open` hook ignored the `target` parameter (`"chatframe"`) and redirected the main window to `/live_chat`.
+2. Even after fixing `window.open`, returning `false` in `wry`'s `with_new_window_req_handler` on macOS cancelled `<iframe id="chatframe">` because `wry` routes **all** `!is_main_frame` navigations through `new_window_req_handler`, leaving the chat panel stuck at `about:blank`.
+
+### Verified Solution (`src/main.rs` + `assets/scripts/adblock_inject.js` + `assets/scripts/hybrid_player.js` + `src/innertube.rs`)
+* Restrict `window.open` interception to `window === window.top`, `!target || target === '_blank'`, and cross-host YouTube app URLs (never `/live_chat` or named iframe targets).
+* Return `true` in `with_new_window_req_handler` for `https://www.youtube.com/live_chat*`, `https://www.youtube.com/embed/`, `about:*`, and `accounts.youtube.com` / `accounts.google.com` so embedded iframes load natively.
+* Guard `hybrid_player.js` with `if (window !== window.top) return;`, skip Fast Player when `nativeData.isLive` or Rust `is_live` is `true`, and let live streams play directly on YouTube's native player.
+
+---
+
+## Issue 14: Windows Titlebar/Taskbar Icon Missing & WebView2 Data Folder
+
+### Root Cause
+`winresource` in `build.rs` only embeds the `.ico` into the `.exe` resource table (for File Explorer). On Windows, `tao` does not automatically apply the `.exe` icon to the window titlebar or taskbar unless `with_window_icon` and `with_taskbar_icon` are explicitly provided. Additionally, without an explicit `WebContext` data directory, WebView2 creates a `.WebView2` folder next to `TubeNoad.exe` (which fails in read-only directories like `Program Files`).
+
+### Verified Solution (`src/main.rs`, `build.rs`, `Cargo.toml`, `src/tracker.rs`)
+* Fail fast in `build.rs` (`res.compile().expect(...)`) with `cargo:rerun-if-changed=assets/icon.ico` so CI always embeds the File Explorer icon.
+* Embed a crisp 256×256 `assets/icon_256.png`, decode it via `png` on Windows, and pass it to both `WindowBuilder::with_window_icon` and `WindowBuilderExtWindows::with_taskbar_icon`.
+* Configure `wry::WebContext::new(Some(%APPDATA%\tubenoad\webview2))` on Windows so sign-in sessions persist across `.exe` updates and work from read-only directories.
+* Open external links and logs on Windows with `CREATE_NO_WINDOW` (`0x0800_0000`) and `rundll32 url.dll,FileProtocolHandler` (prevents black console flashes and `&` URL truncation).
+
+

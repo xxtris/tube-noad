@@ -30,6 +30,20 @@ use wry::WebViewExtMacOS;
 #[cfg(target_os = "macos")]
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 
+#[cfg(target_os = "windows")]
+const APP_ICON_WIN_PNG: &[u8] = include_bytes!("../assets/icon_256.png");
+
+#[cfg(target_os = "windows")]
+fn load_windows_icon() -> Option<tao::window::Icon> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(APP_ICON_WIN_PNG));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let rgba = buf[..info.buffer_size()].to_vec();
+    tao::window::Icon::from_rgba(rgba, info.width, info.height).ok()
+}
+
 #[cfg(target_os = "macos")]
 fn set_macos_dock_icon() {
     use objc2::ClassType;
@@ -154,9 +168,22 @@ fn main() -> wry::Result<()> {
         set_macos_dock_icon();
     }
 
-    let window = WindowBuilder::new()
+    #[allow(unused_mut)]
+    let mut window_builder = WindowBuilder::new()
         .with_title("TubeNoad")
-        .with_inner_size(LogicalSize::new(1280.0, 820.0))
+        .with_inner_size(LogicalSize::new(1280.0, 820.0));
+
+    #[cfg(target_os = "windows")]
+    {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        if let Some(icon) = load_windows_icon() {
+            window_builder = window_builder
+                .with_window_icon(Some(icon.clone()))
+                .with_taskbar_icon(Some(icon));
+        }
+    }
+
+    let window = window_builder
         .build(&event_loop)
         .expect("Failed to create window");
 
@@ -307,7 +334,23 @@ fn main() -> wry::Result<()> {
     let ipc_tracker = ad_tracker.clone();
     let ipc_cfg = Arc::clone(&app_config);
 
-    let webview = WebViewBuilder::new()
+    #[cfg(target_os = "windows")]
+    let mut web_context = {
+        let data_dir = dirs::config_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+            .join("tubenoad")
+            .join("webview2");
+        let _ = std::fs::create_dir_all(&data_dir);
+        wry::WebContext::new(Some(data_dir))
+    };
+
+    #[cfg(target_os = "windows")]
+    let webview_builder = WebViewBuilder::with_web_context(&mut web_context);
+
+    #[cfg(not(target_os = "windows"))]
+    let webview_builder = WebViewBuilder::new();
+
+    let webview = webview_builder
         .with_url(&initial_url)
         .with_user_agent(DEFAULT_USER_AGENT)
         .with_initialization_script(&init_script)
@@ -343,8 +386,11 @@ fn main() -> wry::Result<()> {
                 }
                 #[cfg(target_os = "windows")]
                 {
-                    let _ = std::process::Command::new("cmd")
-                        .args(["/C", "start", "", &url])
+                    use std::os::windows::process::CommandExt;
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    let _ = std::process::Command::new("rundll32")
+                        .args(["url.dll,FileProtocolHandler", &url])
+                        .creation_flags(CREATE_NO_WINDOW)
                         .spawn();
                 }
             }

@@ -75,7 +75,14 @@ impl SponsorBlockClient {
                         .map(|e| {
                             e.segments
                                 .into_iter()
-                                .filter(|s| s.action_type.is_empty() || s.action_type == "skip")
+                                .filter(|s| {
+                                    (s.action_type.is_empty() || s.action_type == "skip")
+                                        && s.segment.len() >= 2
+                                        && s.segment[0].is_finite()
+                                        && s.segment[1].is_finite()
+                                        && s.segment[0] >= 0.0
+                                        && s.segment[1] > s.segment[0]
+                                })
                                 .collect::<Vec<_>>()
                         })
                         .unwrap_or_default(),
@@ -85,10 +92,13 @@ impl SponsorBlockClient {
             _ => Vec::new(),
         };
 
-        self.cache
-            .write()
-            .await
-            .insert(video_id.to_string(), segments.clone());
+        {
+            let mut guard = self.cache.write().await;
+            if guard.len() >= 256 {
+                guard.clear();
+            }
+            guard.insert(video_id.to_string(), segments.clone());
+        }
 
         segments
     }

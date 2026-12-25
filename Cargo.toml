@@ -2,7 +2,7 @@
 name = "tubenoad"
 version = "0.1.0"
 edition = "2021"
-description = "TubeNoad — Native macOS YouTube desktop app in Rust with ad blocking and SponsorBlock"
+description = "TubeNoad — Native macOS & Windows YouTube desktop app in Rust with ad blocking and SponsorBlock"
 
 [dependencies]
 tao = "0.30"
@@ -30,6 +30,9 @@ objc2-web-kit = { version = "0.2", features = [
     "WKPreferences",
 ] }
 block2 = "0.5"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+png = "0.17"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

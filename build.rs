@@ -1,4 +1,7 @@
 fn main() {
+    println!("cargo:rerun-if-changed=assets/icon.ico");
+    println!("cargo:rerun-if-changed=assets/icon_256.png");
+
     #[cfg(target_os = "windows")]
     {
         let mut res = winresource::WindowsResource::new();
@@ -8,8 +11,7 @@ fn main() {
             "FileDescription",
             "TubeNoad - Ad-free YouTube desktop app built in Rust",
         );
-        if let Err(e) = res.compile() {
-            eprintln!("Warning: failed to embed Windows resource/icon: {e}");
-        }
+        res.compile()
+            .expect("Failed to compile Windows icon/version resource");
     }
 }

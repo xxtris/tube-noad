@@ -112,3 +112,61 @@ Tài liệu này ghi lại toàn bộ các lỗi thực tế đã phát sinh tro
 * **Đồng bộ Fullscreen / Chiếu rạp / Phụ đề CC:** Kích hoạt trực tiếp nút `.ytp-fullscreen-button`, `.ytp-size-button` và `.ytp-subtitles-button` gốc của YouTube để trạng thái `ytd-watch-flexy` luôn đồng bộ 100% trước và sau chuyển giao.
 * **Chống Memory Leak:** Xóa `window.__YT_MAC_HYBRID_SEEK__ = null`, gọi tường minh `abort()` / `removeSourceBuffer()` / `endOfStream()` cho MSE `SourceBuffer`, hủy `activeLockTimer` & `activeCrossfadeRaf` khi đóng/đổi video, và giới hạn cache Rust tối đa 64 video có dọn TTL.
 
+---
+
+## Vấn đề 10: Không vào được trang đăng nhập Google & lỗi trắng trang khi mở app
+
+### Nguyên nhân
+1. Script tiêm vào chạy cả trên `accounts.google.com`, ảnh hưởng tới cơ chế BotGuard/Trusted Types của Google OAuth.
+2. Trên macOS (`wry` 0.47 + `WKWebView`), `with_new_window_req_handler` được gọi cho **mọi điều hướng không phải main frame** (kể cả `<iframe>` ẩn). Kiểm tra `url.contains("youtube.com")` đã cướp iframe ẩn `accounts.youtube.com/accounts/CheckConnection` và nạp trang trắng đó vào cửa sổ chính.
+
+### Cách xử lý
+* Giới hạn toàn bộ script tiêm chỉ chạy trên `youtube.com` / `youtubekids.com` để `accounts.google.com` nguyên bản 100%.
+* Trả về `true` trong `with_new_window_req_handler` cho `accounts.youtube.com`, `accounts.google.com` và `about:` để các iframe xác thực tải bình thường bên trong iframe.
+
+---
+
+## Vấn đề 11: Mở YouTube Music / Kids trong app & nút Back/Forward trên UI
+
+### Cách xử lý
+* Chặn `window.open` (chỉ khi ở cửa sổ chính, mở tab mới sang subdomain YouTube khác) và sự kiện click thẻ `<a>` để mở **YouTube Music**, **YouTube Kids**, **YouTube Studio** trực tiếp trong app.
+* Gắn nút **Back (`←`) / Forward (`→`)** chỉ sáng khi có lịch sử đi tới/lùi: đặt logo vào giữa 2 nút trên `www.youtube.com`, gắn nội tuyến trên thanh header `ytmusic-nav-bar .left-content` ở YouTube Music (không che trình phát phía dưới), và đặt giữa phía trên ở YouTube Kids.
+
+---
+
+## Vấn đề 12: Video bị reload khi mở rộng từ Trình phát thu nhỏ (Miniplayer)
+
+### Nguyên nhân
+Rời khỏi `/watch` làm xóa `handedOffVideoId`, nên khi bấm mở rộng Miniplayer (`ytd-miniplayer[active]`), Fast Player tưởng là video mới và tải lại.
+
+### Cách xử lý (`assets/scripts/hybrid_player.js`)
+* Giữ `handedOffVideoId` khi `ytd-miniplayer[active]` đang bật.
+* Trước khi khởi chạy Fast Player, kiểm tra nếu `#movie_player` gốc đã tải đúng `video_id` và đang phát sẵn (`readyState >= 2 && currentTime > 0.3 && !isNativeAd`) thì bỏ qua Fast Player.
+
+---
+
+## Vấn đề 13: Không xem được Livestream & không hiển thị khung Live Chat
+
+### Nguyên nhân
+1. Hook `window.open` bỏ qua tham số `target` (`"chatframe"`) nên điều hướng cả cửa sổ chính sang `/live_chat`.
+2. Trên macOS, trả về `false` trong `with_new_window_req_handler` khiến `wry` huỷ luôn điều hướng của `<iframe id="chatframe">`, làm khung chat đứng mãi ở `about:blank`.
+
+### Cách xử lý (`src/main.rs` + `assets/scripts/adblock_inject.js` + `assets/scripts/hybrid_player.js` + `src/innertube.rs`)
+* Chỉ chặn `window.open` khi `window === window.top`, `!target || target === '_blank'` và khác hostname (không bao giờ đụng `/live_chat` hay iframe có tên).
+* Trả về `true` trong `with_new_window_req_handler` cho `https://www.youtube.com/live_chat*`, `https://www.youtube.com/embed/`, `about:*`, `accounts.youtube.com` và `accounts.google.com` để iframe tải tự nhiên.
+* Bỏ qua Fast Player trong `hybrid_player.js` và `innertube.rs` khi video đang phát trực tiếp (`isLive` / `is_live`).
+
+---
+
+## Vấn đề 14: Thiếu icon trên Windows (Titlebar/Taskbar) & thư mục WebView2
+
+### Nguyên nhân
+`winresource` trong `build.rs` chỉ nhúng `.ico` cho File Explorer. Trên Windows, `tao` không tự lấy icon `.exe` cho thanh tiêu đề (Titlebar) và thanh tác vụ (Taskbar) nếu không truyền `with_window_icon` và `with_taskbar_icon`. Ngoài ra, nếu không chỉ định `WebContext`, WebView2 tạo thư mục `.WebView2` ngay cạnh file `.exe` (gây lỗi quyền ghi trong `Program Files`).
+
+### Cách xử lý (`src/main.rs`, `build.rs`, `Cargo.toml`, `src/tracker.rs`)
+* Dùng `res.compile().expect(...)` kèm `cargo:rerun-if-changed=assets/icon.ico` trong `build.rs` để đảm bảo CI luôn nhúng icon `.exe` thành công.
+* Nhúng ảnh 256×256 `assets/icon_256.png`, giải mã RGBA qua crate `png` trên Windows và gán cho cả `WindowBuilder::with_window_icon` lẫn `WindowBuilderExtWindows::with_taskbar_icon`.
+* Đặt `wry::WebContext::new(Some(%APPDATA%\tubenoad\webview2))` trên Windows để giữ phiên đăng nhập khi cập nhật `.exe` và chạy tốt ở mọi thư mục.
+* Mở link ngoài và file log trên Windows với cờ `CREATE_NO_WINDOW` (`0x0800_0000`) và `rundll32 url.dll,FileProtocolHandler` (không nháy cửa sổ đen `cmd` và không cắt URL chứa ký tự `&`).
+
+
