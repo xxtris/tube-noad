@@ -41,6 +41,10 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>TubeNoad uses your microphone for YouTube voice search.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>TubeNoad uses speech recognition for YouTube voice search.</string>
 </dict>
 </plist>
 EOF
