@@ -805,12 +805,191 @@
     }
   }
 
+  // 9. Native Player Bar: Loop & PiP buttons (when supported) + restore minimized window on PiP expand
+  const pipBoundVideos = new WeakSet();
+
+  function isPipSupported(video) {
+    if (document.pictureInPictureEnabled && video && typeof video.requestPictureInPicture === 'function') {
+      return true;
+    }
+    if (video && typeof video.webkitSupportsPresentationMode === 'function') {
+      try {
+        return Boolean(video.webkitSupportsPresentationMode('picture-in-picture'));
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  function isVideoInPip(video) {
+    if (document.pictureInPictureElement && (!video || document.pictureInPictureElement === video)) {
+      return true;
+    }
+    if (video && video.webkitPresentationMode === 'picture-in-picture') {
+      return true;
+    }
+    return false;
+  }
+
+  function notifyRestoreWindow() {
+    if (window.ipc && typeof window.ipc.postMessage === 'function') {
+      try {
+        window.ipc.postMessage(JSON.stringify({ type: 'restore_window' }));
+      } catch (_) {}
+    }
+  }
+
+  function bindPipRestore(video) {
+    if (!video || pipBoundVideos.has(video)) return;
+    pipBoundVideos.add(video);
+
+    video.addEventListener('leavepictureinpicture', () => {
+      notifyRestoreWindow();
+    });
+
+    let wasWebkitPip = false;
+    video.addEventListener('webkitpresentationmodechanged', () => {
+      const mode = video.webkitPresentationMode;
+      if (mode === 'picture-in-picture') {
+        wasWebkitPip = true;
+      } else if (wasWebkitPip) {
+        wasWebkitPip = false;
+        notifyRestoreWindow();
+      }
+    });
+  }
+
+  function mountPlayerBarButtons() {
+    if (window !== window.top) return;
+    if (window.location.hostname !== 'www.youtube.com') return;
+
+    const video = document.querySelector('#movie_player video.html5-main-video');
+    if (video) bindPipRestore(video);
+
+    const rightControls = document.querySelector('#movie_player .ytp-right-controls');
+    if (!rightControls || !video) return;
+
+    if (!document.getElementById('__yt_mac_player_btns_css__')) {
+      const style = document.createElement('style');
+      style.id = '__yt_mac_player_btns_css__';
+      style.textContent = `
+        .__yt_mac_ytp_btn__ {
+          position: relative;
+          display: inline-flex !important;
+          align-items: center;
+          justify-content: center;
+          vertical-align: top;
+        }
+        .__yt_mac_ytp_btn__ svg {
+          width: 24px;
+          height: 24px;
+          pointer-events: none;
+        }
+        .__yt_mac_ytp_btn__.ytp-btn-active::after {
+          content: "";
+          position: absolute;
+          left: 12px;
+          right: 12px;
+          bottom: 8px;
+          height: 3px;
+          border-radius: 2px;
+          background: #f00;
+        }
+      `;
+      (document.head || document.documentElement).appendChild(style);
+    }
+
+    function makeYtpSvg(pathD) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('fill', '#fff');
+      p.setAttribute('d', pathD);
+      svg.appendChild(p);
+      return svg;
+    }
+
+    const insertBeforeEl =
+      rightControls.querySelector('.ytp-miniplayer-button') ||
+      rightControls.querySelector('.ytp-size-button') ||
+      rightControls.querySelector('.ytp-fullscreen-button') ||
+      null;
+
+    // Loop button
+    let loopBtn = document.getElementById('__yt_mac_loop_btn__');
+    if (!loopBtn) {
+      loopBtn = document.createElement('button');
+      loopBtn.id = '__yt_mac_loop_btn__';
+      loopBtn.className = 'ytp-button __yt_mac_ytp_btn__';
+      loopBtn.title = 'Loop video';
+      loopBtn.setAttribute('aria-label', 'Loop video');
+      loopBtn.appendChild(
+        makeYtpSvg('M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z')
+      );
+      loopBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const v = document.querySelector('#movie_player video.html5-main-video');
+        if (!v) return;
+        v.loop = !v.loop;
+        loopBtn.classList.toggle('ytp-btn-active', v.loop);
+        loopBtn.setAttribute('aria-pressed', String(v.loop));
+      });
+      rightControls.insertBefore(loopBtn, insertBeforeEl);
+    }
+    const isLive = Boolean(document.querySelector('#movie_player .ytp-live'));
+    loopBtn.style.display = isLive ? 'none' : '';
+    loopBtn.classList.toggle('ytp-btn-active', Boolean(video.loop));
+    loopBtn.setAttribute('aria-pressed', String(Boolean(video.loop)));
+
+    // PiP button (only shown when current browser/WebView supports PiP)
+    let pipBtn = document.getElementById('__yt_mac_pip_btn__');
+    if (isPipSupported(video)) {
+      if (!pipBtn) {
+        pipBtn = document.createElement('button');
+        pipBtn.id = '__yt_mac_pip_btn__';
+        pipBtn.className = 'ytp-button __yt_mac_ytp_btn__';
+        pipBtn.title = 'Picture-in-Picture';
+        pipBtn.setAttribute('aria-label', 'Picture-in-Picture');
+        pipBtn.appendChild(
+          makeYtpSvg(
+            'M19 11h-8v6h8v-6zm4 8V4.98C23 3.88 22.1 3 21 3H3c-1.1 0-2 .88-2 1.98V19c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.97h18v14.05z'
+          )
+        );
+        pipBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const v = document.querySelector('#movie_player video.html5-main-video');
+          if (!v) return;
+          if (document.pictureInPictureElement) {
+            document.exitPictureInPicture().catch(() => {});
+          } else if (v.webkitPresentationMode === 'picture-in-picture' && v.webkitSetPresentationMode) {
+            v.webkitSetPresentationMode('inline');
+          } else if (typeof v.requestPictureInPicture === 'function') {
+            v.requestPictureInPicture().catch(() => {
+              if (typeof v.webkitSetPresentationMode === 'function') {
+                try { v.webkitSetPresentationMode('picture-in-picture'); } catch (_) {}
+              }
+            });
+          } else if (typeof v.webkitSetPresentationMode === 'function') {
+            try { v.webkitSetPresentationMode('picture-in-picture'); } catch (_) {}
+          }
+        });
+        rightControls.insertBefore(pipBtn, insertBeforeEl);
+      }
+      const inPip = isVideoInPip(video);
+      pipBtn.classList.toggle('ytp-btn-active', inPip);
+      pipBtn.setAttribute('aria-pressed', String(inPip));
+    } else if (pipBtn) {
+      pipBtn.remove();
+    }
+  }
+
   function startObserver() {
     applyCosmeticStyles();
     mountNavButtons();
+    mountPlayerBarButtons();
     const observer = new MutationObserver(() => {
       handleActiveAd();
       mountNavButtons();
+      mountPlayerBarButtons();
     });
     observer.observe(document.documentElement, {
       childList: true,
@@ -821,6 +1000,7 @@
     setInterval(() => {
       handleActiveAd();
       mountNavButtons();
+      mountPlayerBarButtons();
     }, 250);
   }
 

@@ -26,6 +26,7 @@
     settings: 'm 23.94,18.78 c .03,-0.25 .05,-0.51 .05,-0.78 0,-0.27 -0.02,-0.52 -0.05,-0.78 l 1.68,-1.32 c .15,-0.12 .19,-0.33 .09,-0.51 l -1.6,-2.76 c -0.09,-0.17 -0.31,-0.24 -0.48,-0.17 l -1.99,.8 c -0.41,-0.32 -0.86,-0.58 -1.35,-0.78 l -0.30,-2.12 c -0.02,-0.19 -0.19,-0.33 -0.39,-0.33 l -3.2,0 c -0.2,0 -0.36,.14 -0.39,.33 l -0.30,2.12 c -0.48,.2 -0.93,.47 -1.35,.78 l -1.99,-0.8 c -0.18,-0.07 -0.39,0 -0.48,.17 l -1.6,2.76 c -0.10,.17 -0.05,.39 .09,.51 l 1.68,1.32 c -0.03,.25 -0.05,.52 -0.05,.78 0,.26 .02,.52 .05,.78 l -1.68,1.32 c -0.15,.12 -0.19,.33 -0.09,.51 l 1.6,2.76 c .09,.17 .31,.24 .48,.17 l 1.99,-0.8 c .41,.32 .86,.58 1.35,.78 l .30,2.12 c .02,.19 .19,.33 .39,.33 l 3.2,0 c .2,0 .36,-0.14 .39,-0.33 l .30,-2.12 c .48,-0.2 .93,-0.47 1.35,-0.78 l 1.99,.8 c .18,.07 .39,0 .48,-0.17 l 1.6,-2.76 c .09,-0.17 .05,-0.39 -0.09,-0.51 l -1.68,-1.32 0,0 z m -5.94,2.01 c -1.54,0 -2.8,-1.25 -2.8,-2.8 0,-1.54 1.25,-2.8 2.8,-2.8 1.54,0 2.8,1.25 2.8,2.8 0,1.54 -1.25,2.8 -2.8,2.8 l 0,0 z',
     subtitles: 'M11,11 C9.89,11 9,11.9 9,13 L9,23 C9,24.1 9.89,25 11,25 L25,25 C26.1,25 27,24.1 27,23 L27,13 C27,11.9 26.1,11 25,11 L11,11 Z M17,17 L15.5,17 L15.5,16.5 L13.5,16.5 L13.5,19.5 L15.5,19.5 L15.5,19 L17,19 L17,20 C17,20.55 16.55,21 16,21 L13,21 C12.45,21 12,20.55 12,20 L12,16 C12,15.45 12.45,15 13,15 L16,15 C16.55,15 17,15.45 17,16 L17,17 Z M24,17 L22.5,17 L22.5,16.5 L20.5,16.5 L20.5,19.5 L22.5,19.5 L22.5,19 L24,19 L24,20 C24,20.55 23.55,21 23,21 L20,21 C19.45,21 19,20.55 19,20 L19,16 C19,15.45 19.45,15 20,15 L23,15 C23.55,15 24,15.45 24,16 L24,17 Z',
     theater: 'M28,11 L8,11 L8,25 L28,25 L28,11 Z M26,23 L10,23 L10,13 L26,13 L26,23 Z',
+    loop: 'M12,13 L22,13 L22,16 L26,12 L22,8 L22,11 L10,11 L10,17 L12,17 L12,13 Z M24,23 L14,23 L14,20 L10,24 L14,28 L14,25 L26,25 L26,19 L24,19 L24,23 Z',
     pip: 'M25,17 L17,17 L17,23 L25,23 L25,17 L25,17 Z M29,25 L29,10.98 C29,9.88 28.1,9 27,9 L9,9 C7.9,9 7,9.88 7,10.98 L7,25 C7,26.1 7.9,27 9,27 L27,27 C28.1,27 29,26.1 29,25 L29,25 Z M27,25.02 L9,25.02 L9,10.97 L27,10.97 L27,25.02 L27,25.02 Z',
     fullscreen: 'm 10,16 2,0 0,-4 4,0 0,-2 L 10,10 l 0,6 0,0 z M 20,10 l 0,2 4,0 0,4 2,0 L 26,10 l -6,0 0,0 z M 24,24 l -4,0 0,2 L 26,26 l 0,-6 -2,0 0,4 0,0 z M 12,20 l -2,0 0,6 6,0 0,-2 -4,0 0,-4 0,0 z',
   };
@@ -107,6 +108,7 @@
     const targetRate = hybridVideo ? hybridVideo.playbackRate : 1;
     const targetVol = hybridVideo ? hybridVideo.volume : savedVolume;
     const targetMuted = hybridVideo ? hybridVideo.muted : savedMuted;
+    const targetLoop = hybridVideo ? hybridVideo.loop : false;
     const wasPaused = hybridVideo ? hybridVideo.paused : false;
 
     handedOffVideoId = activeVideoId;
@@ -123,6 +125,7 @@
           nativeVideo.volume = targetVol;
           nativeVideo.playbackRate = targetRate;
           nativeVideo.muted = targetMuted;
+          nativeVideo.loop = targetLoop;
           if (wasPaused) {
             if (nativePlayer && typeof nativePlayer.pauseVideo === 'function') {
               nativePlayer.pauseVideo();
@@ -208,6 +211,7 @@
           try {
             nativeVideo.volume = targetVol;
             nativeVideo.muted = targetMuted;
+            nativeVideo.loop = targetLoop;
           } catch (_) {}
           destroyHybridOverlay();
         }
@@ -740,10 +744,24 @@
     settingsBtn.title = 'Settings';
     setBtnIcon(settingsBtn, 'settings');
 
+    const loopBtn = document.createElement('button');
+    loopBtn.className = '__yt_mac_icon_btn__';
+    loopBtn.title = 'Loop video';
+    setBtnIcon(loopBtn, 'loop');
+
+    const supportsPip = Boolean(
+      (document.pictureInPictureEnabled && typeof video.requestPictureInPicture === 'function') ||
+        (typeof video.webkitSupportsPresentationMode === 'function' &&
+          video.webkitSupportsPresentationMode('picture-in-picture'))
+    );
+
     const pipBtn = document.createElement('button');
     pipBtn.className = '__yt_mac_icon_btn__';
     pipBtn.title = 'Picture-in-Picture';
     setBtnIcon(pipBtn, 'pip');
+    if (!supportsPip) {
+      pipBtn.style.display = 'none';
+    }
 
     const theaterBtn = document.createElement('button');
     theaterBtn.className = '__yt_mac_icon_btn__';
@@ -755,7 +773,7 @@
     fsBtn.title = 'Full screen (f)';
     setBtnIcon(fsBtn, 'fullscreen');
 
-    right.append(ccBtn, settingsBtn, pipBtn, theaterBtn, fsBtn);
+    right.append(ccBtn, settingsBtn, loopBtn, pipBtn, theaterBtn, fsBtn);
     row.append(left, right);
     controls.append(progressWrap, row);
 
@@ -1259,11 +1277,42 @@
     }
     theaterBtn.addEventListener('click', toggleTheaterMode);
 
+    loopBtn.addEventListener('click', () => {
+      video.loop = !video.loop;
+      loopBtn.classList.toggle('cc-active', video.loop);
+    });
+
+    video.addEventListener('leavepictureinpicture', () => {
+      if (window.ipc && typeof window.ipc.postMessage === 'function') {
+        try { window.ipc.postMessage(JSON.stringify({ type: 'restore_window' })); } catch (_) {}
+      }
+    });
+    let hybridWasWebkitPip = false;
+    video.addEventListener('webkitpresentationmodechanged', () => {
+      const mode = video.webkitPresentationMode;
+      if (mode === 'picture-in-picture') {
+        hybridWasWebkitPip = true;
+      } else if (hybridWasWebkitPip) {
+        hybridWasWebkitPip = false;
+        if (window.ipc && typeof window.ipc.postMessage === 'function') {
+          try { window.ipc.postMessage(JSON.stringify({ type: 'restore_window' })); } catch (_) {}
+        }
+      }
+    });
+
     pipBtn.addEventListener('click', () => {
       if (document.pictureInPictureElement) {
         document.exitPictureInPicture().catch(() => {});
-      } else if (video.requestPictureInPicture) {
-        video.requestPictureInPicture().catch(() => {});
+      } else if (video.webkitPresentationMode === 'picture-in-picture' && video.webkitSetPresentationMode) {
+        video.webkitSetPresentationMode('inline');
+      } else if (typeof video.requestPictureInPicture === 'function') {
+        video.requestPictureInPicture().catch(() => {
+          if (typeof video.webkitSetPresentationMode === 'function') {
+            try { video.webkitSetPresentationMode('picture-in-picture'); } catch (_) {}
+          }
+        });
+      } else if (typeof video.webkitSetPresentationMode === 'function') {
+        try { video.webkitSetPresentationMode('picture-in-picture'); } catch (_) {}
       }
     });
 

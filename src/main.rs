@@ -73,6 +73,7 @@ const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Appl
 enum UserEvent {
     Menu(MenuEvent),
     Navigate(String),
+    RestoreWindow,
     SponsorSegments {
         video_id: String,
         segments: Vec<SponsorSegment>,
@@ -109,6 +110,8 @@ enum IpcMessage {
     },
     #[serde(rename = "open_external")]
     OpenExternal { url: String },
+    #[serde(rename = "restore_window")]
+    RestoreWindow,
     #[serde(rename = "debug_log")]
     DebugLog { message: String },
 }
@@ -485,6 +488,9 @@ fn main() -> wry::Result<()> {
                 Ok(IpcMessage::OpenExternal { url }) => {
                     open_url_in_system_browser(&url);
                 }
+                Ok(IpcMessage::RestoreWindow) => {
+                    let _ = ipc_proxy.send_event(UserEvent::RestoreWindow);
+                }
                 Ok(IpcMessage::DebugLog { message }) => {
                     println!("{}", message);
                 }
@@ -513,6 +519,22 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::Navigate(url)) => {
                 let _ = webview.load_url(&url);
+            }
+            Event::UserEvent(UserEvent::RestoreWindow) => {
+                if window.is_minimized() {
+                    window.set_minimized(false);
+                }
+                window.set_focus();
+                #[cfg(target_os = "macos")]
+                {
+                    use objc2_app_kit::NSApplication;
+                    use objc2_foundation::MainThreadMarker;
+                    if let Some(mtm) = MainThreadMarker::new() {
+                        let app = NSApplication::sharedApplication(mtm);
+                        #[allow(deprecated)]
+                        app.activateIgnoringOtherApps(true);
+                    }
+                }
             }
             Event::UserEvent(UserEvent::SponsorSegments { video_id, segments }) => {
                 if let (Ok(vid_json), Ok(seg_json)) = (
