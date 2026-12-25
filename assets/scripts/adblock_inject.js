@@ -76,7 +76,10 @@
         key === 'args' ||
         key === 'raw_player_response' ||
         key === 'contents' ||
-        key === 'engagementPanels'
+        key === 'engagementPanels' ||
+        key === 'onResponseReceivedEndpoints' ||
+        key === 'watchNextResponse' ||
+        key === 'playerOverlays'
       ) {
         pruneAdsDeep(node[key], depth + 1);
       }
@@ -151,6 +154,33 @@
     }
     return promise;
   }, origText);
+
+  // 3b. Patch XMLHttpRequest.prototype.response (covers responseType === 'json' during SPA navigation)
+  try {
+    const xhrRespDesc = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'response');
+    if (xhrRespDesc && typeof xhrRespDesc.get === 'function') {
+      const origXhrRespGet = xhrRespDesc.get;
+      Object.defineProperty(XMLHttpRequest.prototype, 'response', {
+        configurable: true,
+        enumerable: xhrRespDesc.enumerable,
+        get: maskAsNative(function response() {
+          const val = origXhrRespGet.call(this);
+          if (
+            window.__YT_MAC_CONFIG__.adblockEnabled &&
+            val &&
+            typeof val === 'object' &&
+            typeof this.responseURL === 'string' &&
+            (this.responseURL.includes('/youtubei/v1/player') ||
+              this.responseURL.includes('/youtubei/v1/next') ||
+              this.responseURL.includes('/watch?'))
+          ) {
+            return pruneAdsDeep(val);
+          }
+          return val;
+        }, origXhrRespGet),
+      });
+    }
+  } catch (_) {}
 
   // 4. Helper to detect active ad state (fallback if an ad slips through)
   function isAdActive() {
@@ -292,7 +322,9 @@
           .ytp-ad-overlay-container,
           .ytp-ad-message-container,
           ytd-merch-shelf-renderer,
-          ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"] {
+          ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"],
+          snackbar-view-model:has(a[href*="support.google.com/youtube"]),
+          .snackbarViewModelHost:has(a[href*="support.google.com/youtube"]) {
             display: none !important;
           }
         `;

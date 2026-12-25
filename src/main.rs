@@ -73,6 +73,7 @@ fn main() -> wry::Result<()> {
         .position(|a| a == "--test-url")
         .and_then(|i| args.get(i + 1))
         .cloned();
+    let test_spa = args.iter().any(|a| a == "--test-spa");
     let initial_url = test_url.clone().unwrap_or_else(|| YOUTUBE_URL.to_string());
 
     let runtime = tokio::runtime::Runtime::new().expect("Failed to initialize Tokio runtime");
@@ -84,8 +85,9 @@ fn main() -> wry::Result<()> {
 
     if test_url.is_some() {
         let exit_proxy = proxy.clone();
+        let secs = if test_spa { 18 } else { 14 };
         runtime.spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(14)).await;
+            tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
             let _ = exit_proxy.send_event(UserEvent::ExitTest);
         });
     }
@@ -114,42 +116,65 @@ fn main() -> wry::Result<()> {
         .expect("Failed to create window");
 
     let test_probe_script = if test_url.is_some() {
-        r#"
-        (function() {
-          const t0 = performance.now();
+        let spa_click_js = if test_spa {
+            r#"
+            let clickedResult = false;
+            const clickTimer = setInterval(() => {
+              if (clickedResult) return;
+              const link = document.querySelector('ytd-video-renderer a#video-title');
+              if (link) {
+                clickedResult = true;
+                clearInterval(clickTimer);
+                t0 = performance.now();
+                log('SPA_CLICK_RESULT href=' + link.getAttribute('href'));
+                link.click();
+              }
+            }, 300);
+            "#
+        } else {
+            ""
+        };
+        format!(
+            r#"
+        (function() {{
+          let t0 = performance.now();
           let loggedPlay = false;
           let loggedInterrupt = false;
           let loggedAd = false;
-          function log(msg) {
-            if (window.ipc) window.ipc.postMessage(JSON.stringify({ type: 'debug_log', message: `[+${Math.round(performance.now() - t0)}ms] ${msg}` }));
-          }
-          setInterval(() => {
+          function log(msg) {{
+            if (window.ipc) window.ipc.postMessage(JSON.stringify({{ type: 'debug_log', message: `[+${{Math.round(performance.now() - t0)}}ms] ${{msg}}` }}));
+          }}
+          {spa_click_js}
+          setInterval(() => {{
             const v = document.querySelector('video.html5-main-video');
             const p = document.querySelector('#movie_player');
             const bodyText = document.body ? document.body.innerText : '';
-            if (!loggedInterrupt && (bodyText.includes('Experiencing interruptions') || bodyText.includes('gặp gián đoạn'))) {
+            if (!loggedInterrupt && (bodyText.includes('Experiencing interruptions') || bodyText.includes('gặp gián đoạn'))) {{
               loggedInterrupt = true;
-              const sb = document.querySelector('snackbar-view-model, .snackbarViewModelEngagementBarWrapper, tp-yt-paper-toast');
-              log('INTERRUPTION_DETECTED tag=' + (sb ? sb.tagName + '.' + sb.className : 'unknown'));
-            }
-            if (!loggedAd && p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))) {
+              const sb = document.querySelector('snackbar-view-model, .snackbarViewModelHost, .snackbarViewModelEngagementBarWrapper, tp-yt-paper-toast, yt-notification-action-renderer');
+              log('INTERRUPTION_DETECTED url=' + location.pathname + ' tag=' + (sb ? sb.tagName + '.' + sb.className : 'unknown'));
+            }}
+            if (!loggedAd && p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))) {{
               loggedAd = true;
               log('AD_SHOWING classes=' + p.className);
-            }
-            if (!loggedPlay && v && v.currentTime > 0.5 && !(p && p.classList.contains('ad-showing'))) {
+            }}
+            if (!loggedPlay && location.pathname === '/watch' && v && v.currentTime > 0.5 && !(p && p.classList.contains('ad-showing'))) {{
               loggedPlay = true;
               log('VIDEO_PLAYING currentTime=' + v.currentTime.toFixed(2) + ' duration=' + (v.duration || 0).toFixed(1) + ' muted=' + v.muted);
-            }
-          }, 200);
-          setTimeout(() => {
+            }}
+          }}, 200);
+          setTimeout(() => {{
             const v = document.querySelector('video.html5-main-video');
             const p = document.querySelector('#movie_player');
-            log('FINAL_STATE playing=' + loggedPlay + ' ad=' + loggedAd + ' interrupt=' + loggedInterrupt + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' readyState=' + (v ? v.readyState : -1) + ' playerClass=' + (p ? p.className : 'none'));
-          }, 12500);
-        })();
-        "#
+            log('FINAL_STATE url=' + location.pathname + ' playing=' + loggedPlay + ' ad=' + loggedAd + ' interrupt=' + loggedInterrupt + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' readyState=' + (v ? v.readyState : -1) + ' playerClass=' + (p ? p.className : 'none'));
+          }}, {final_ms});
+        }})();
+        "#,
+            spa_click_js = spa_click_js,
+            final_ms = if test_spa { 16500 } else { 12500 }
+        )
     } else {
-        ""
+        String::new()
     };
 
     let init_script = {
