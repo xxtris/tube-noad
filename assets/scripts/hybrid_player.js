@@ -986,15 +986,21 @@
       }
     });
 
-    fsBtn.addEventListener('click', () => {
-      if (document.fullscreenElement) {
-        document.exitFullscreen().catch(() => {});
-      } else if (root.requestFullscreen) {
-        root.requestFullscreen().catch(() => {});
+    function toggleHostFullscreen() {
+      const fsTarget = document.getElementById('movie_player') || host || root;
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      } else if (fsTarget.requestFullscreen) {
+        fsTarget.requestFullscreen().catch(() => {});
+      } else if (fsTarget.webkitRequestFullscreen) {
+        fsTarget.webkitRequestFullscreen();
       } else if (video.webkitEnterFullscreen) {
         video.webkitEnterFullscreen();
       }
-    });
+    }
+
+    fsBtn.addEventListener('click', toggleHostFullscreen);
 
     function wakeControls() {
       root.classList.remove('controls-hidden');
@@ -1044,8 +1050,15 @@
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         e.stopPropagation();
-        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-        else if (root.requestFullscreen) root.requestFullscreen().catch(() => {});
+        const fsTarget = document.getElementById('movie_player') || root;
+        if (document.fullscreenElement || document.webkitFullscreenElement) {
+          if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+          else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+        } else if (fsTarget.requestFullscreen) {
+          fsTarget.requestFullscreen().catch(() => {});
+        } else if (fsTarget.webkitRequestFullscreen) {
+          fsTarget.webkitRequestFullscreen();
+        }
       }
     },
     true
