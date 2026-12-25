@@ -582,21 +582,28 @@
           background: transparent;
           color: var(--yt-spec-text-primary, #0f0f0f);
           cursor: pointer;
+          opacity: 0.9;
           display: inline-flex;
           align-items: center;
           justify-content: center;
           padding: 0;
-          transition: background 0.15s ease;
+          transition: background 0.15s ease, opacity 0.15s ease;
         }
         html[dark] .__yt_mac_nav_btn__,
         #__yt_mac_nav_bar__.floating .__yt_mac_nav_btn__ {
           color: #f1f1f1;
         }
-        .__yt_mac_nav_btn__:hover {
+        .__yt_mac_nav_btn__:not(:disabled):hover {
           background: rgba(128, 128, 128, 0.22);
+          opacity: 1;
         }
-        .__yt_mac_nav_btn__:active {
+        .__yt_mac_nav_btn__:not(:disabled):active {
           background: rgba(128, 128, 128, 0.36);
+        }
+        .__yt_mac_nav_btn__:disabled {
+          opacity: 0.28;
+          cursor: default;
+          pointer-events: none;
         }
       `;
       (document.head || document.documentElement).appendChild(style);
@@ -617,12 +624,36 @@
     const bar = document.createElement('div');
     bar.id = '__yt_mac_nav_bar__';
 
+    // Track navigation stack position so Back/Forward highlight only when available
+    let navIdx = window.history.length > 1 ? window.history.length - 1 : 0;
+    let navMax = navIdx;
+    let lastKnownUrl = window.location.href;
+    let pendingStep = 0;
+
+    function updateNavButtonStates() {
+      let canBack;
+      let canFwd;
+      if (window.navigation && typeof window.navigation.canGoBack === 'boolean') {
+        canBack = window.navigation.canGoBack;
+        canFwd = window.navigation.canGoForward;
+      } else {
+        canBack = navIdx > 0;
+        canFwd = navIdx < navMax;
+      }
+      backBtn.disabled = !canBack;
+      fwdBtn.disabled = !canFwd;
+    }
+
     const backBtn = document.createElement('button');
     backBtn.className = '__yt_mac_nav_btn__';
     backBtn.title = 'Back';
     backBtn.appendChild(makeNavSvg('M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z'));
     backBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (backBtn.disabled) return;
+      pendingStep = -1;
+      navIdx = Math.max(0, navIdx - 1);
+      updateNavButtonStates();
       window.history.back();
     });
 
@@ -632,9 +663,44 @@
     fwdBtn.appendChild(makeNavSvg('M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z'));
     fwdBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (fwdBtn.disabled) return;
+      pendingStep = 1;
+      navIdx = Math.min(navMax, navIdx + 1);
+      updateNavButtonStates();
       window.history.forward();
     });
 
+    if (!window.__YT_MAC_HIST_HOOKED__) {
+      window.__YT_MAC_HIST_HOOKED__ = true;
+      const origPushState = window.history.pushState;
+      window.history.pushState = maskAsNative(function pushState() {
+        const res = origPushState.apply(this, arguments);
+        if (window.location.href !== lastKnownUrl) {
+          lastKnownUrl = window.location.href;
+          navIdx += 1;
+          navMax = navIdx;
+        }
+        updateNavButtonStates();
+        return res;
+      }, origPushState);
+
+      window.addEventListener('popstate', () => {
+        if (pendingStep === 0) {
+          // Triggered by swipe gesture or Cmd+[/] shortcut
+          if (navIdx > 0) navIdx -= 1;
+        }
+        pendingStep = 0;
+        lastKnownUrl = window.location.href;
+        updateNavButtonStates();
+      });
+
+      window.addEventListener('yt-navigate-finish', () => {
+        lastKnownUrl = window.location.href;
+        updateNavButtonStates();
+      });
+    }
+
+    updateNavButtonStates();
     bar.append(backBtn, fwdBtn);
 
     // On main YouTube desktop, mount cleanly inside the top header bar next to the menu/logo
