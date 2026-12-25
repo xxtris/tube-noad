@@ -30,13 +30,13 @@ Tài liệu này ghi lại toàn bộ các lỗi thực tế đã phát sinh tro
 1. **Gán mảng rỗng `[]` thay vì xóa khóa (`delete`):** Khi gán `adPlacements = []`, `playerAds = []`, `adSlots = []`, trình phát YouTube vẫn nhìn thấy sự tồn tại của thuộc tính quảng cáo, khởi tạo trạng thái `ad-created`, rồi chờ hết thời lượng quảng cáo ảo trước khi phát (hoặc đứng luôn ở `t=0.00`).
 2. **Chặn cứng tầng mạng (`WKContentRuleList`) & giả lập `{}` cho `fetch`/`XHR`:** YouTube nhúng thẻ `<script>`/`<img>` mồi tới `doubleclick.net`, `googlesyndication.com`, `/youtubei/v1/log_event`, `/api/stats/atr`. Khi WebKit trả lỗi mạng (`onerror`) hoặc `fetch`/`XHR` trả về `{}` giả lập, YouTube lập tức nhận diện có Adblock và kích hoạt phạt delay + hiện cảnh báo.
 3. **Phát hiện monkey-patch qua `Function.prototype.toString`:** Khi ghi đè trực tiếp `JSON.parse`, `Response.prototype.json/text`, YouTube có thể kiểm tra `.toString()` không chứa `[native code]`.
-4. **Thẻ DOM mới của thông báo:** YouTube chuyển thông báo sang web component `<snackbar-view-model>` (`.snackbarViewModelHost` / `.snackbarViewModelEngagementBarWrapper`) thay vì `tp-yt-paper-toast` cũ.
+4. **Thẻ DOM mới của thông báo:** YouTube chuyển thông báo sang web component `<yt-ephemeral-actions class="ytEphemeralActionsHost">` bọc `<snackbar-view-model>` (`.snackbarViewModelHost` / `.snackbarViewModelEngagementBarWrapper`) thay vì `tp-yt-paper-toast` cũ; bản tiếng Việt hiển thị chuỗi *"Bạn đang gặp sự cố gây gián đoạn?"* và không có thẻ `<a>` bên trong.
 
 ### Cách xử lý đã kiểm chứng
-1. **Dùng `delete node[key]`** cho `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams`, `adBreakParams`, `adParams` (giống cơ chế `json-prune` của uBlock Origin).
+1. **Dùng `delete node[key]`** cho `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams`, `adBreakParams`, `adParams` (giống cơ chế `json-prune` của uBlock Origin), kể cả trên `XMLHttpRequest.prototype.response` cho SPA `responseType = 'json'`.
 2. **Ngụy trang `[native code]`** bằng `WeakMap` + `Function.prototype.toString` (`maskAsNative`) cho mọi hàm native bị hook.
-3. **Chỉ giữ luật CSS trong `assets/content_rules.json`**, gỡ bỏ chặn cứng tầng mạng với `doubleclick.net`, `googlesyndication.com`, `/youtubei/v1/log_event`, `/api/stats/atr` và bỏ stub `fetch`/`XHR`.
-4. **Bắt đúng thẻ `<snackbar-view-model>`** và `.snackbarViewModelHost` để xóa nếu có thông báo xuất hiện.
+3. **Chỉ giữ luật CSS trong `assets/content_rules.json`** (không chặn cứng mạng với `doubleclick.net`, `googlesyndication.com`, `/youtubei/v1/log_event`, `/api/stats/atr`, và **không** ẩn `#player-ads`).
+4. **Ẩn trực tiếp bằng CSS & JS** các thẻ `<yt-ephemeral-actions>`, `.ytEphemeralActionsHost`, `<snackbar-view-model>` và `.snackbarViewModelEngagementBarWrapper` (khớp cả từ khóa `"gián đoạn"` cho tiếng Việt).
 
 ### Kết quả đo thực tế (video `Ct6BUPvE2sM`)
 * **Trước khi sửa:** `[+2344ms]` phát tạm → `[+7730ms]` hiện `SNACKBAR-VIEW-MODEL` → `[+12502ms]` bị dừng về `t=0.00` (`ad-created`, `paused-mode`).

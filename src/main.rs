@@ -121,12 +121,13 @@ fn main() -> wry::Result<()> {
             let clickedResult = false;
             const clickTimer = setInterval(() => {
               if (clickedResult) return;
-              const link = document.querySelector('ytd-video-renderer a#video-title');
+              const links = Array.from(document.querySelectorAll('ytd-video-renderer a#video-title'));
+              const link = links.find((a) => (a.textContent || '').toUpperCase().includes('BINZ')) || links[0];
               if (link) {
                 clickedResult = true;
                 clearInterval(clickTimer);
                 t0 = performance.now();
-                log('SPA_CLICK_RESULT href=' + link.getAttribute('href'));
+                log('SPA_CLICK_RESULT title=' + (link.textContent || '').trim() + ' href=' + link.getAttribute('href'));
                 link.click();
               }
             }, 300);
@@ -149,10 +150,16 @@ fn main() -> wry::Result<()> {
             const v = document.querySelector('video.html5-main-video');
             const p = document.querySelector('#movie_player');
             const bodyText = document.body ? document.body.innerText : '';
-            if (!loggedInterrupt && (bodyText.includes('Experiencing interruptions') || bodyText.includes('gặp gián đoạn'))) {{
+            const sb = document.querySelector('snackbar-view-model, .snackbarViewModelHost, .snackbarViewModelEngagementBarWrapper, tp-yt-paper-toast[opened], yt-notification-action-renderer');
+            if (!loggedInterrupt && sb && (sb.innerText || '').trim().length > 0) {{
               loggedInterrupt = true;
-              const sb = document.querySelector('snackbar-view-model, .snackbarViewModelHost, .snackbarViewModelEngagementBarWrapper, tp-yt-paper-toast, yt-notification-action-renderer');
-              log('INTERRUPTION_DETECTED url=' + location.pathname + ' tag=' + (sb ? sb.tagName + '.' + sb.className : 'unknown'));
+              log('SNACKBAR_SEEN tag=' + sb.tagName + ' class=' + sb.className + ' text=' + JSON.stringify((sb.innerText || '').trim()) + ' html=' + sb.outerHTML.slice(0, 350));
+            }}
+            if (!loggedInterrupt && (bodyText.includes('Experiencing interruptions') || bodyText.includes('gián đoạn'))) {{
+              loggedInterrupt = true;
+              const match = Array.from(document.querySelectorAll('*')).find((e) => e.children.length === 0 && (e.innerText || '').includes('gián đoạn'));
+              const parent = match ? match.parentElement : null;
+              log('INTERRUPTION_TEXT_SEEN node=' + (match ? match.tagName + '.' + match.className : 'none') + ' parent=' + (parent ? parent.tagName + '.' + parent.className : 'none') + ' text=' + JSON.stringify(match ? match.innerText : ''));
             }}
             if (!loggedAd && p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))) {{
               loggedAd = true;

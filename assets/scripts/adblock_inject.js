@@ -31,6 +31,31 @@
     return wrapper;
   }
 
+  // 0. Boost YouTube's artificial 5s anti-adblock setTimeout (equivalent to uBO nano-stb)
+  const origSetTimeout = window.setTimeout;
+  const MINIFIED_RESOLVE_RE = /^(\(\)=>\{[a-zA-Z_$][\w$]*\(\)\}|function\(\)\{[a-zA-Z_$][\w$]*\(\)\})$/;
+  window.setTimeout = maskAsNative(function setTimeout(fn, delay) {
+    if (
+      window.__YT_MAC_CONFIG__.adblockEnabled &&
+      typeof fn === 'function' &&
+      typeof delay === 'number' &&
+      delay >= 1000
+    ) {
+      try {
+        const src = origFnToString.call(fn).replace(/\s+/g, '');
+        if (
+          src.includes('resolve(1)') ||
+          src.includes('resolve(true)') ||
+          (delay >= 4500 && delay <= 10000 && location.pathname === '/watch' && MINIFIED_RESOLVE_RE.test(src))
+        ) {
+          const rest = Array.prototype.slice.call(arguments, 2);
+          return origSetTimeout.apply(this, [fn, Math.max(1, Math.round(delay * 0.001)), ...rest]);
+        }
+      } catch (_) {}
+    }
+    return origSetTimeout.apply(this, arguments);
+  }, origSetTimeout);
+
   // Exact keys uBlock Origin's json-prune strips from YouTube player payloads
   const AD_KEYS = new Set([
     'adPlacements',
@@ -222,13 +247,13 @@
 
   function dismissInterruptionToasts() {
     const snackbars = document.querySelectorAll(
-      'snackbar-view-model, .snackbarViewModelHost, .snackbarViewModelEngagementBarWrapper, tp-yt-paper-toast, yt-notification-action-renderer'
+      'yt-ephemeral-actions, .ytEphemeralActionsHost, snackbar-view-model, .snackbarViewModelHost, .snackbarViewModelEngagementBarWrapper, tp-yt-paper-toast, yt-notification-action-renderer'
     );
     for (const el of snackbars) {
       const text = (el.textContent || '').toLowerCase();
       if (
         text.includes('experiencing interruptions') ||
-        text.includes('gặp gián đoạn') ||
+        text.includes('gián đoạn') ||
         text.includes('ad blocker') ||
         text.includes('trình chặn quảng cáo')
       ) {
@@ -323,6 +348,10 @@
           .ytp-ad-message-container,
           ytd-merch-shelf-renderer,
           ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"],
+          yt-ephemeral-actions,
+          .ytEphemeralActionsHost,
+          snackbar-view-model:has(.snackbarViewModelEngagementBarWrapper),
+          .snackbarViewModelEngagementBarWrapper,
           snackbar-view-model:has(a[href*="support.google.com/youtube"]),
           .snackbarViewModelHost:has(a[href*="support.google.com/youtube"]) {
             display: none !important;
