@@ -492,6 +492,56 @@
     applyCosmeticStyles();
   };
 
+  // 7. Allow YouTube Music, YouTube Kids, and YouTube Studio sidebar links to open in-app
+  function isYouTubeFamilyUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    try {
+      const u = new URL(url, window.location.href);
+      const host = u.hostname.toLowerCase();
+      return (
+        host === 'music.youtube.com' ||
+        host === 'studio.youtube.com' ||
+        host === 'www.youtubekids.com' ||
+        host === 'youtubekids.com' ||
+        host === 'm.youtube.com' ||
+        host === 'www.youtube.com' ||
+        host === 'youtube.com'
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  const origWindowOpen = window.open;
+  if (typeof origWindowOpen === 'function') {
+    window.open = maskAsNative(function open(url, target, features) {
+      if (typeof url === 'string' && isYouTubeFamilyUrl(url)) {
+        window.location.href = url;
+        return window;
+      }
+      return origWindowOpen.apply(this, arguments);
+    }, origWindowOpen);
+  }
+
+  document.addEventListener(
+    'click',
+    (e) => {
+      const anchor = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      if (!anchor) return;
+      const href = anchor.href;
+      if (!href) return;
+      try {
+        const dest = new URL(href, window.location.href);
+        if (dest.hostname !== window.location.hostname && isYouTubeFamilyUrl(href)) {
+          e.preventDefault();
+          e.stopPropagation();
+          window.location.href = href;
+        }
+      } catch (_) {}
+    },
+    true
+  );
+
   function startObserver() {
     applyCosmeticStyles();
     const observer = new MutationObserver(() => {

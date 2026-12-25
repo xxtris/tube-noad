@@ -224,11 +224,15 @@ fn main() -> wry::Result<()> {
               log('VIDEO_PLAYING mode=' + (hv ? 'HYBRID' : 'NATIVE') + ' currentTime=' + v.currentTime.toFixed(2) + ' duration=' + (v.duration || 0).toFixed(1) + ' muted=' + (ha ? ha.muted : v.muted));
             }}
           }}, 150);
+          window.addEventListener('error', (e) => log('JS_ERR ' + e.message + ' @ ' + e.lineno));
+          setTimeout(() => {{
+            log('DOM_4S url=' + location.href + ' ready=' + document.readyState + ' title=' + JSON.stringify(document.title) + ' bodyLen=' + (document.body ? document.body.innerText.length : -1) + ' items=' + document.querySelectorAll('ytd-rich-item-renderer').length);
+          }}, 4000);
           setTimeout(() => {{
             const hv = document.getElementById('__yt_mac_hybrid_video__');
             const v = hv || document.querySelector('video.html5-main-video');
             const p = document.querySelector('#movie_player');
-            log('FINAL_STATE mode=' + (hv ? 'HYBRID' : 'NATIVE') + ' url=' + location.pathname + ' playing=' + loggedPlay + ' ad=' + loggedAd + ' interrupt=' + loggedInterrupt + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' readyState=' + (v ? v.readyState : -1));
+            log('FINAL_STATE mode=' + (hv ? 'HYBRID' : 'NATIVE') + ' url=' + location.pathname + ' title=' + JSON.stringify(document.title) + ' items=' + document.querySelectorAll('ytd-rich-item-renderer').length + ' playing=' + loggedPlay + ' ad=' + loggedAd + ' interrupt=' + loggedInterrupt + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' readyState=' + (v ? v.readyState : -1));
           }}, {final_ms});
         }})();
         "#,
