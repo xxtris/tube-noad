@@ -112,6 +112,7 @@
     handedOffVideoId = activeVideoId;
     nativeMutedForWarmup = false;
 
+    const nativePlayer = document.getElementById('movie_player');
     const nativeVideo = document.querySelector('#movie_player video.html5-main-video');
     const root = document.getElementById('__yt_mac_hybrid_root__');
 
@@ -122,8 +123,17 @@
           nativeVideo.volume = targetVol;
           nativeVideo.playbackRate = targetRate;
           nativeVideo.muted = targetMuted;
-          if (wasPaused) nativeVideo.pause();
-          else nativeVideo.play().catch(() => {});
+          if (wasPaused) {
+            if (nativePlayer && typeof nativePlayer.pauseVideo === 'function') {
+              nativePlayer.pauseVideo();
+            } else {
+              nativeVideo.pause();
+            }
+          } else if (nativePlayer && typeof nativePlayer.playVideo === 'function') {
+            nativePlayer.playVideo();
+          } else {
+            nativeVideo.play().catch(() => {});
+          }
         } catch (_) {}
       }
       destroyHybridOverlay();
@@ -143,12 +153,28 @@
       } catch (_) {}
     }
 
-    // For error fallbacks, paused videos, or missing elements: quick seek + swap
+    // For error fallbacks, paused videos, or missing elements: safe seek + swap.
+    // CRITICAL: Never set nativeVideo.currentTime directly while readyState < 2,
+    // as mutating <video>.currentTime before YouTube's MSE initializes deadlocks
+    // #movie_player in buffering-mode ("If playback doesn't begin shortly...").
     if (isErrorFallback || wasPaused || !hybridVideo || !nativeVideo || !root) {
       const resumeAt = hybridVideo && isFinite(hybridVideo.currentTime) ? hybridVideo.currentTime : 0;
       if (nativeVideo && resumeAt > 0.3) {
         try {
-          nativeVideo.currentTime = resumeAt;
+          if (nativeVideo.readyState >= 2) {
+            if (nativePlayer && typeof nativePlayer.seekTo === 'function') {
+              nativePlayer.seekTo(resumeAt, true);
+            } else {
+              nativeVideo.currentTime = resumeAt;
+            }
+          } else if (nativePlayer && typeof nativePlayer.seekTo === 'function') {
+            const onReady = () => {
+              try {
+                nativePlayer.seekTo(resumeAt, true);
+              } catch (_) {}
+            };
+            nativeVideo.addEventListener('loadeddata', onReady, { once: true });
+          }
         } catch (_) {}
       }
       immediateFinish();
@@ -197,7 +223,11 @@
 
       // Aim slightly ahead to absorb seek decode latency, then phase-lock before crossfading
       const seekTarget = hybridVideo.currentTime + 0.18;
-      nativeVideo.currentTime = seekTarget;
+      if (nativePlayer && typeof nativePlayer.seekTo === 'function') {
+        nativePlayer.seekTo(seekTarget, true);
+      } else {
+        nativeVideo.currentTime = seekTarget;
+      }
       nativeVideo.play().catch(() => {});
 
       let checks = 0;
@@ -1427,6 +1457,18 @@
       keepNativeMutedWarmup();
       return;
     }
+
+    // Skip Fast Player when starting mid-video (t >= 20s): IOS InnerTube segments beyond ~35s
+    // require a PO Token and return HTTP 403, so letting native YouTube player start directly
+    // at &t=... is faster and avoids an immediate error fallback.
+    try {
+      const tParam = new URL(window.location.href).searchParams.get('t');
+      if (tParam && parseInt(tParam, 10) >= 20) {
+        handedOffVideoId = vid;
+        activeVideoId = vid;
+        return;
+      }
+    } catch (_) {}
 
     // If native YouTube player is already loaded/playing this exact video (e.g. expanded from Miniplayer
     // or a live stream), do not interrupt or reload it with Fast Player.
