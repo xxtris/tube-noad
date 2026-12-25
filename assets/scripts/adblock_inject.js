@@ -73,7 +73,24 @@
     return wrapper;
   }
 
-  // 0. Boost YouTube's artificial 5s anti-adblock setTimeout (equivalent to uBO nano-stb)
+  // 0a. Neutralize YouTube's anti-adblock abnormality handler (Promise.prototype.then)
+  try {
+    window.Promise.prototype.then = new Proxy(window.Promise.prototype.then, {
+      apply(target, thisArg, argArray) {
+        const onFulfilled = argArray && argArray[0];
+        if (
+          window.__YT_MAC_CONFIG__.adblockEnabled &&
+          typeof onFulfilled === 'function' &&
+          origFnToString.call(onFulfilled).includes('onAbnormalityDetected')
+        ) {
+          argArray[0] = function () {};
+        }
+        return Reflect.apply(target, thisArg, argArray);
+      },
+    });
+  } catch (_) {}
+
+  // 0b. Boost YouTube's artificial anti-adblock setTimeout (uBO nano-stb)
   const origSetTimeout = window.setTimeout;
   const MINIFIED_RESOLVE_RE = /^(\(\)=>\{[a-zA-Z_$][\w$]*\(\)\}|function\(\)\{[a-zA-Z_$][\w$]*\(\)\})$/;
   window.setTimeout = maskAsNative(function setTimeout(fn, delay) {
@@ -88,6 +105,7 @@
         if (
           src.includes('resolve(1)') ||
           src.includes('resolve(true)') ||
+          (delay === 17000 && src.includes('[nativecode]')) ||
           (delay >= 4500 && delay <= 10000 && location.pathname === '/watch' && MINIFIED_RESOLVE_RE.test(src))
         ) {
           const rest = Array.prototype.slice.call(arguments, 2);
@@ -98,22 +116,30 @@
     return origSetTimeout.apply(this, arguments);
   }, origSetTimeout);
 
-  // Exact keys uBlock Origin's json-prune strips from YouTube player payloads
+  // Exact keys uBlock Origin's json-prune strips (do NOT delete adBreakHeartbeatParams)
   const AD_KEYS = new Set([
     'adPlacements',
     'playerAds',
     'adSlots',
-    'adBreakHeartbeatParams',
-    'adBreakParams',
-    'adParams',
   ]);
 
   const AD_STRING_MARKERS = [
     '"adPlacements"',
     '"playerAds"',
     '"adSlots"',
-    '"adBreakHeartbeatParams"',
   ];
+
+  function isPlayerApiUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    return (
+      url.includes('/youtubei/v1/player') ||
+      url.includes('/youtubei/v1/get_watch') ||
+      url.includes('/youtubei/v1/next') ||
+      url.includes('/youtubei/v1/resolve_url') ||
+      url.includes('/watch?') ||
+      url.includes('/playlist?')
+    );
+  }
 
   function hasAdMarker(text) {
     if (typeof text !== 'string') return false;
@@ -187,12 +213,7 @@
   Response.prototype.json = maskAsNative(function json() {
     const url = this.url || '';
     const promise = origJson.apply(this, arguments);
-    if (
-      window.__YT_MAC_CONFIG__.adblockEnabled &&
-      (url.includes('/youtubei/v1/player') ||
-        url.includes('/youtubei/v1/next') ||
-        url.includes('/watch?'))
-    ) {
+    if (window.__YT_MAC_CONFIG__.adblockEnabled && isPlayerApiUrl(url)) {
       return promise.then((data) => pruneAdsDeep(data));
     }
     return promise;
@@ -202,12 +223,7 @@
   Response.prototype.text = maskAsNative(function text() {
     const url = this.url || '';
     const promise = origText.apply(this, arguments);
-    if (
-      window.__YT_MAC_CONFIG__.adblockEnabled &&
-      (url.includes('/youtubei/v1/player') ||
-        url.includes('/youtubei/v1/next') ||
-        url.includes('/watch?'))
-    ) {
+    if (window.__YT_MAC_CONFIG__.adblockEnabled && isPlayerApiUrl(url)) {
       return promise.then((txt) => {
         if (!hasAdMarker(txt)) return txt;
         try {
@@ -236,10 +252,7 @@
             window.__YT_MAC_CONFIG__.adblockEnabled &&
             val &&
             typeof val === 'object' &&
-            typeof this.responseURL === 'string' &&
-            (this.responseURL.includes('/youtubei/v1/player') ||
-              this.responseURL.includes('/youtubei/v1/next') ||
-              this.responseURL.includes('/watch?'))
+            isPlayerApiUrl(this.responseURL)
           ) {
             return pruneAdsDeep(val);
           }
