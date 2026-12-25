@@ -542,27 +542,23 @@
     true
   );
 
-  // 8. Native-styled Back / Forward navigation buttons in UI (works on YouTube, Music & Kids)
+  // 8. Native-styled Back / Forward navigation buttons in UI (logo centered between Back & Forward)
   function mountNavButtons() {
-    if (document.getElementById('__yt_mac_nav_bar__')) return;
+    if (document.getElementById('__yt_mac_nav_back__')) return;
     if (!document.body) return;
 
     if (!document.getElementById('__yt_mac_nav_styles__')) {
       const style = document.createElement('style');
       style.id = '__yt_mac_nav_styles__';
       style.textContent = `
-        #__yt_mac_nav_bar__ {
-          display: inline-flex;
-          align-items: center;
-          gap: 2px;
-          margin: 0 6px 0 2px;
-          flex-shrink: 0;
-        }
         #__yt_mac_nav_bar__.floating {
           position: fixed;
           bottom: 18px;
           left: 18px;
           z-index: 2147483001;
+          display: inline-flex;
+          align-items: center;
+          gap: 2px;
           background: rgba(24, 24, 24, 0.85);
           backdrop-filter: blur(10px);
           border: 1px solid rgba(255, 255, 255, 0.14);
@@ -571,7 +567,9 @@
           box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
         }
         :fullscreen #__yt_mac_nav_bar__,
-        :-webkit-full-screen #__yt_mac_nav_bar__ {
+        :-webkit-full-screen #__yt_mac_nav_bar__,
+        :fullscreen .__yt_mac_nav_btn__,
+        :-webkit-full-screen .__yt_mac_nav_btn__ {
           display: none !important;
         }
         .__yt_mac_nav_btn__ {
@@ -583,6 +581,8 @@
           color: var(--yt-spec-text-primary, #0f0f0f);
           cursor: pointer;
           opacity: 0.9;
+          flex-shrink: 0;
+          margin: 0 2px;
           display: inline-flex;
           align-items: center;
           justify-content: center;
@@ -621,9 +621,6 @@
       return svg;
     }
 
-    const bar = document.createElement('div');
-    bar.id = '__yt_mac_nav_bar__';
-
     // Track navigation stack position so Back/Forward highlight only when available
     let navIdx = window.history.length > 1 ? window.history.length - 1 : 0;
     let navMax = navIdx;
@@ -645,6 +642,7 @@
     }
 
     const backBtn = document.createElement('button');
+    backBtn.id = '__yt_mac_nav_back__';
     backBtn.className = '__yt_mac_nav_btn__';
     backBtn.title = 'Back';
     backBtn.appendChild(makeNavSvg('M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z'));
@@ -658,6 +656,7 @@
     });
 
     const fwdBtn = document.createElement('button');
+    fwdBtn.id = '__yt_mac_nav_fwd__';
     fwdBtn.className = '__yt_mac_nav_btn__';
     fwdBtn.title = 'Forward';
     fwdBtn.appendChild(makeNavSvg('M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z'));
@@ -686,7 +685,6 @@
 
       window.addEventListener('popstate', () => {
         if (pendingStep === 0) {
-          // Triggered by swipe gesture or Cmd+[/] shortcut
           if (navIdx > 0) navIdx -= 1;
         }
         pendingStep = 0;
@@ -701,19 +699,22 @@
     }
 
     updateNavButtonStates();
-    bar.append(backBtn, fwdBtn);
 
-    // On main YouTube desktop, mount cleanly inside the top header bar next to the menu/logo
+    // On main YouTube desktop, place YouTube logo right between Back (←) and Forward (→)
     const mastheadStart = document.querySelector('ytd-masthead #start');
     if (mastheadStart && window.location.hostname === 'www.youtube.com') {
-      const guideBtn = mastheadStart.querySelector('#guide-button');
-      if (guideBtn && guideBtn.nextSibling) {
-        mastheadStart.insertBefore(bar, guideBtn.nextSibling);
+      const logo = mastheadStart.querySelector('ytd-topbar-logo-renderer, #logo');
+      if (logo) {
+        mastheadStart.insertBefore(backBtn, logo);
+        mastheadStart.insertBefore(fwdBtn, logo.nextSibling);
       } else {
-        mastheadStart.appendChild(bar);
+        mastheadStart.append(backBtn, fwdBtn);
       }
     } else {
-      // On YouTube Music / YouTube Kids, show floating pill with Back, Forward & YouTube Home
+      // On YouTube Music / YouTube Kids, center Home icon between Back & Forward
+      const bar = document.createElement('div');
+      bar.id = '__yt_mac_nav_bar__';
+      bar.classList.add('floating');
       const homeBtn = document.createElement('button');
       homeBtn.className = '__yt_mac_nav_btn__';
       homeBtn.title = 'YouTube Home';
@@ -722,8 +723,7 @@
         e.stopPropagation();
         window.location.href = 'https://www.youtube.com';
       });
-      bar.appendChild(homeBtn);
-      bar.classList.add('floating');
+      bar.append(backBtn, homeBtn, fwdBtn);
       document.body.appendChild(bar);
     }
   }
