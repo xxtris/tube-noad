@@ -59,6 +59,8 @@
   function requestSegmentsForCurrentVideo() {
     if (!window.__YT_MAC_CONFIG__ || !window.__YT_MAC_CONFIG__.sponsorblockEnabled) {
       currentSegments = [];
+      currentVideoId = null;
+      lastSkippedUuid = null;
       return;
     }
 

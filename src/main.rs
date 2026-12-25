@@ -107,19 +107,40 @@ enum IpcMessage {
         #[serde(flatten)]
         payload: AdEventPayload,
     },
+    #[serde(rename = "open_external")]
+    OpenExternal { url: String },
     #[serde(rename = "debug_log")]
     DebugLog { message: String },
 }
 
-fn build_init_config_script(cfg: &AppConfig) -> String {
+fn build_init_config_script(cfg: &AppConfig, boot_id: u128) -> String {
     format!(
-        "window.__YT_MAC_CONFIG__ = {{ adblockEnabled: {}, sponsorblockEnabled: {}, hideShorts: {}, adTrackingEnabled: {}, hybridPlayerEnabled: {} }};",
+        "window.__YT_MAC_BOOT_ID__ = {boot_id}; window.__YT_MAC_CONFIG__ = {{ adblockEnabled: {}, sponsorblockEnabled: {}, hideShorts: {}, adTrackingEnabled: {}, hybridPlayerEnabled: {} }};",
         cfg.adblock_enabled,
         cfg.sponsorblock_enabled,
         cfg.hide_shorts,
         cfg.ad_tracking_enabled,
         cfg.hybrid_player_enabled
     )
+}
+
+fn open_url_in_system_browser(url: &str) {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
 }
 
 fn main() -> wry::Result<()> {
@@ -314,11 +335,16 @@ fn main() -> wry::Result<()> {
         String::new()
     };
 
+    let boot_id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(1);
+
     let init_script = {
         let cfg = app_config.lock().unwrap();
         format!(
             "{}\n{}\n{}\n{}\n{}",
-            build_init_config_script(&cfg),
+            build_init_config_script(&cfg, boot_id),
             blocker::ADBLOCK_SCRIPT,
             blocker::SPONSORBLOCK_SCRIPT,
             blocker::HYBRID_PLAYER_SCRIPT,
@@ -358,7 +384,9 @@ fn main() -> wry::Result<()> {
         .with_devtools(cfg!(debug_assertions))
         .with_new_window_req_handler(move |url| {
             // Note: on macOS (wry WKWebView), new_window_req_handler is invoked for ALL non-main-frame
-            // navigations (including <iframe> loads). Returning true allows the iframe to load normally.
+            // navigations (including <iframe> loads like live_chat, auth frames, and ad/sodar frames).
+            // Returning true allows internal iframes to load without hijacking the main window or
+            // spawning the system browser for background iframes (e.g. tpc.googlesyndication.com/sodar/*).
             if url.starts_with("about:")
                 || url.starts_with("https://www.youtube.com/live_chat")
                 || url.starts_with("https://www.youtube.com/embed/")
@@ -378,23 +406,18 @@ fn main() -> wry::Result<()> {
                 let _ = nav_proxy.send_event(UserEvent::Navigate(url));
                 return false;
             }
-            // Open external links (e.g. from video descriptions) in default system browser
-            if url.starts_with("http://") || url.starts_with("https://") {
-                #[cfg(target_os = "macos")]
-                {
-                    let _ = std::process::Command::new("open").arg(&url).spawn();
-                }
-                #[cfg(target_os = "windows")]
-                {
-                    use std::os::windows::process::CommandExt;
-                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                    let _ = std::process::Command::new("rundll32")
-                        .args(["url.dll,FileProtocolHandler", &url])
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .spawn();
-                }
+            // On macOS, never spawn the system browser from new_window_req_handler because third-party
+            // ad/telemetry iframes (like tpc.googlesyndication.com/sodar/*) trigger this callback;
+            // user-clicked external links are handled explicitly via the `open_external` IPC event.
+            #[cfg(target_os = "macos")]
+            {
+                true
             }
-            false
+            #[cfg(not(target_os = "macos"))]
+            {
+                open_url_in_system_browser(&url);
+                false
+            }
         })
         .with_ipc_handler(move |req| {
             let body = req.body();
@@ -415,7 +438,10 @@ fn main() -> wry::Result<()> {
                     });
                 }
                 Ok(IpcMessage::HybridFetch { video_id }) => {
-                    let enabled = ipc_cfg.lock().unwrap().hybrid_player_enabled;
+                    let enabled = {
+                        let cfg = ipc_cfg.lock().unwrap();
+                        cfg.adblock_enabled && cfg.hybrid_player_enabled
+                    };
                     let ev_proxy = ipc_proxy.clone();
                     if !enabled {
                         let _ = ev_proxy.send_event(UserEvent::HybridStream {
@@ -455,6 +481,9 @@ fn main() -> wry::Result<()> {
                             eprintln!("[tracker] Failed to record ad event: {e}");
                         }
                     }
+                }
+                Ok(IpcMessage::OpenExternal { url }) => {
+                    open_url_in_system_browser(&url);
                 }
                 Ok(IpcMessage::DebugLog { message }) => {
                     println!("{}", message);

@@ -1398,7 +1398,11 @@
       clearTimeout(fallbackTimer);
       fallbackTimer = null;
     }
-    if (!window.__YT_MAC_CONFIG__ || !window.__YT_MAC_CONFIG__.hybridPlayerEnabled) {
+    if (
+      !window.__YT_MAC_CONFIG__ ||
+      !window.__YT_MAC_CONFIG__.adblockEnabled ||
+      !window.__YT_MAC_CONFIG__.hybridPlayerEnabled
+    ) {
       handoffToNative(null, false);
       return;
     }
@@ -1432,7 +1436,9 @@
 
   function onRouteCheck() {
     const enabled = Boolean(
-      window.__YT_MAC_CONFIG__ && window.__YT_MAC_CONFIG__.hybridPlayerEnabled
+      window.__YT_MAC_CONFIG__ &&
+        window.__YT_MAC_CONFIG__.adblockEnabled &&
+        window.__YT_MAC_CONFIG__.hybridPlayerEnabled
     );
     const vid = getWatchVideoId();
 

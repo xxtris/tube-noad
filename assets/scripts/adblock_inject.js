@@ -13,9 +13,21 @@
       sponsorblockEnabled: true,
       hideShorts: false,
       adTrackingEnabled: true,
+      hybridPlayerEnabled: true,
     },
     window.__YT_MAC_CONFIG__ || {}
   );
+
+  // Restore any menu toggles changed during this app session so Cmd+R / Reload never resets them
+  try {
+    const rawOverride = window.localStorage.getItem('__yt_mac_cfg_override__');
+    if (rawOverride) {
+      const parsed = JSON.parse(rawOverride);
+      if (parsed && parsed.bootId === window.__YT_MAC_BOOT_ID__ && parsed.config) {
+        Object.assign(window.__YT_MAC_CONFIG__, parsed.config);
+      }
+    }
+  } catch (_) {}
 
   // Local diagnostic event reporter (deduplicated with 10s cooldown per event+video)
   const trackedCooldowns = new Map();
@@ -492,6 +504,15 @@
 
   window.__YT_MAC_UPDATE_CONFIG__ = function (partial) {
     Object.assign(window.__YT_MAC_CONFIG__, partial);
+    try {
+      window.localStorage.setItem(
+        '__yt_mac_cfg_override__',
+        JSON.stringify({
+          bootId: window.__YT_MAC_BOOT_ID__,
+          config: window.__YT_MAC_CONFIG__,
+        })
+      );
+    } catch (_) {}
     applyCosmeticStyles();
   };
 
@@ -550,6 +571,22 @@
           e.preventDefault();
           e.stopPropagation();
           window.location.href = href;
+          return;
+        }
+        // Only open genuine user-clicked external links in the system browser (never background iframes)
+        if (
+          e.isTrusted &&
+          window === window.top &&
+          (dest.protocol === 'http:' || dest.protocol === 'https:') &&
+          !isYouTubeFamilyUrl(href) &&
+          !dest.hostname.endsWith('google.com') &&
+          anchor.target === '_blank' &&
+          window.ipc &&
+          typeof window.ipc.postMessage === 'function'
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          window.ipc.postMessage(JSON.stringify({ type: 'open_external', url: dest.href }));
         }
       } catch (_) {}
     },
