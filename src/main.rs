@@ -207,6 +207,7 @@ fn main() -> wry::Result<()> {
         format!(
             r#"
         (function() {{
+          if (window !== window.top) return;
           let t0 = performance.now();
           let loggedPlay = false;
           let loggedInterrupt = false;
@@ -243,18 +244,22 @@ fn main() -> wry::Result<()> {
           }}, 150);
           window.addEventListener('error', (e) => log('JS_ERR ' + e.message + ' @ ' + e.lineno));
           setTimeout(() => {{
-            log('DOM_4S url=' + location.href + ' ready=' + document.readyState + ' title=' + JSON.stringify(document.title) + ' bodyLen=' + (document.body ? document.body.innerText.length : -1) + ' items=' + document.querySelectorAll('ytd-rich-item-renderer').length);
+            const v = document.querySelector('video.html5-main-video');
+            const p = document.querySelector('#movie_player');
+            const errEl = document.querySelector('.ytp-error, .ytp-error-content-wrap-reason, ytd-playability-error-supported-renderers');
+            log('DOM_4S url=' + location.href + ' ready=' + document.readyState + ' title=' + JSON.stringify(document.title) + ' bodyLen=' + (document.body ? document.body.innerText.length : -1) + ' items=' + document.querySelectorAll('ytd-rich-item-renderer').length + ' pClass=' + JSON.stringify(p ? p.className : 'none') + ' vSrc=' + JSON.stringify(v ? (v.src || '').slice(0, 80) : 'none') + ' vErr=' + (v && v.error ? v.error.code + ':' + v.error.message : 'none') + ' vReady=' + (v ? v.readyState : -1) + ' vNet=' + (v ? v.networkState : -1) + ' vPaused=' + (v ? v.paused : 'none') + ' vCur=' + (v ? v.currentTime.toFixed(2) : -1) + ' pState=' + (p && p.getPlayerState ? p.getPlayerState() : 'none') + ' errTxt=' + JSON.stringify(errEl ? errEl.innerText.trim().slice(0, 180) : ''));
           }}, 4000);
           setTimeout(() => {{
             const hv = document.getElementById('__yt_mac_hybrid_video__');
             const v = hv || document.querySelector('video.html5-main-video');
             const p = document.querySelector('#movie_player');
-            log('FINAL_STATE mode=' + (hv ? 'HYBRID' : 'NATIVE') + ' url=' + location.pathname + ' title=' + JSON.stringify(document.title) + ' items=' + document.querySelectorAll('ytd-rich-item-renderer').length + ' playing=' + loggedPlay + ' ad=' + loggedAd + ' interrupt=' + loggedInterrupt + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' readyState=' + (v ? v.readyState : -1));
+            const errEl = document.querySelector('.ytp-error, .ytp-error-content-wrap-reason, ytd-playability-error-supported-renderers');
+            log('FINAL_STATE mode=' + (hv ? 'HYBRID' : 'NATIVE') + ' url=' + location.pathname + ' title=' + JSON.stringify(document.title) + ' playing=' + loggedPlay + ' ad=' + loggedAd + ' interrupt=' + loggedInterrupt + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' readyState=' + (v ? v.readyState : -1) + ' vNet=' + (v ? v.networkState : -1) + ' vErr=' + (v && v.error ? v.error.code : 'none') + ' pState=' + (p && p.getPlayerState ? p.getPlayerState() : 'none') + ' errTxt=' + JSON.stringify(errEl ? errEl.innerText.trim().slice(0, 180) : ''));
           }}, {final_ms});
         }})();
         "#,
             spa_click_js = spa_click_js,
-            final_ms = if test_spa { 16500 } else { 12500 }
+            final_ms = if test_spa { 15500 } else { 10500 }
         )
     } else {
         String::new()
@@ -287,8 +292,11 @@ fn main() -> wry::Result<()> {
         .with_autoplay(true)
         .with_devtools(cfg!(debug_assertions))
         .with_new_window_req_handler(move |url| {
-            // Never hijack the main window for Google/YouTube auth helper frames (e.g. CheckConnection)
-            if url.contains("accounts.youtube.com") || url.contains("accounts.google.com") {
+            // Never hijack the main window for Google/YouTube auth helper frames or live_chat frames
+            if url.contains("accounts.youtube.com")
+                || url.contains("accounts.google.com")
+                || url.contains("/live_chat")
+            {
                 return false;
             }
             let is_youtube_app = url.starts_with("https://music.youtube.com")

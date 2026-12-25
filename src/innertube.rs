@@ -247,11 +247,7 @@ pub fn parse_innertube_response(
         .and_then(|d| d.get("isLive"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let is_live_content = details
-        .and_then(|d| d.get("isLiveContent"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    if is_live && is_live_content {
+    if is_live {
         return None;
     }
 

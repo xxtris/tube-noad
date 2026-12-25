@@ -1,6 +1,7 @@
 (function () {
   'use strict';
 
+  if (window !== window.top) return;
   if (window.location.hostname !== 'www.youtube.com') return;
 
   if (window.__YT_MAC_HYBRID_LOADED__) return;
@@ -1427,14 +1428,19 @@
       return;
     }
 
-    // If native YouTube player is already loaded/playing this exact video (e.g. expanded from Miniplayer),
-    // do not interrupt or reload it with Fast Player.
+    // If native YouTube player is already loaded/playing this exact video (e.g. expanded from Miniplayer
+    // or a live stream), do not interrupt or reload it with Fast Player.
     const nativePlayer = document.getElementById('movie_player');
     const nativeVideo = document.querySelector('#movie_player video.html5-main-video');
     const nativeData =
       nativePlayer && typeof nativePlayer.getVideoData === 'function'
         ? nativePlayer.getVideoData()
         : null;
+    if (nativeData && nativeData.video_id === vid && nativeData.isLive) {
+      handedOffVideoId = vid;
+      activeVideoId = vid;
+      return;
+    }
     const isNativeAd =
       nativePlayer &&
       (nativePlayer.classList.contains('ad-showing') ||

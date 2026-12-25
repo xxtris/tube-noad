@@ -516,11 +516,22 @@
   }
 
   const origWindowOpen = window.open;
-  if (typeof origWindowOpen === 'function') {
+  if (window === window.top && typeof origWindowOpen === 'function') {
     window.open = maskAsNative(function open(url, target, features) {
-      if (typeof url === 'string' && isYouTubeFamilyUrl(url)) {
-        window.location.href = url;
-        return window;
+      // Only intercept top-level new-tab navigation to another YouTube app host (Music/Kids/Studio).
+      // Never hijack named iframe targets (e.g. "chatframe" for /live_chat) or same-host URLs.
+      const isNewTabTarget = !target || target === '_blank';
+      if (isNewTabTarget && typeof url === 'string' && isYouTubeFamilyUrl(url)) {
+        try {
+          const dest = new URL(url, window.location.href);
+          if (
+            dest.hostname !== window.location.hostname &&
+            !dest.pathname.startsWith('/live_chat')
+          ) {
+            window.location.href = dest.href;
+            return window;
+          }
+        } catch (_) {}
       }
       return origWindowOpen.apply(this, arguments);
     }, origWindowOpen);
@@ -547,6 +558,7 @@
 
   // 8. Native-styled Back / Forward navigation buttons in UI (logo centered between Back & Forward)
   function mountNavButtons() {
+    if (window !== window.top) return;
     if (document.getElementById('__yt_mac_nav_back__')) return;
     if (!document.body) return;
 
