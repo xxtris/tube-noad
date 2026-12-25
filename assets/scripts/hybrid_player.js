@@ -1408,7 +1408,11 @@
     if (!enabled || !vid) {
       if (activeVideoId !== null) {
         activeVideoId = null;
-        handedOffVideoId = null;
+        // Keep handedOffVideoId while YouTube Miniplayer is active so expanding back never reloads
+        const miniplayerActive = Boolean(document.querySelector('ytd-miniplayer[active]'));
+        if (!miniplayerActive) {
+          handedOffVideoId = null;
+        }
         destroyHybridOverlay();
         nativeMutedForWarmup = false;
         const nativeVideo = document.querySelector('#movie_player video.html5-main-video');
@@ -1420,6 +1424,31 @@
     if (vid === handedOffVideoId) return;
     if (vid === activeVideoId) {
       keepNativeMutedWarmup();
+      return;
+    }
+
+    // If native YouTube player is already loaded/playing this exact video (e.g. expanded from Miniplayer),
+    // do not interrupt or reload it with Fast Player.
+    const nativePlayer = document.getElementById('movie_player');
+    const nativeVideo = document.querySelector('#movie_player video.html5-main-video');
+    const nativeData =
+      nativePlayer && typeof nativePlayer.getVideoData === 'function'
+        ? nativePlayer.getVideoData()
+        : null;
+    const isNativeAd =
+      nativePlayer &&
+      (nativePlayer.classList.contains('ad-showing') ||
+        nativePlayer.classList.contains('ad-interrupting'));
+    if (
+      nativeVideo &&
+      nativeData &&
+      nativeData.video_id === vid &&
+      nativeVideo.readyState >= 2 &&
+      nativeVideo.currentTime > 0.3 &&
+      !isNativeAd
+    ) {
+      handedOffVideoId = vid;
+      activeVideoId = vid;
       return;
     }
 
