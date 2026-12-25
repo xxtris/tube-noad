@@ -542,10 +542,132 @@
     true
   );
 
+  // 8. Native-styled Back / Forward navigation buttons in UI (works on YouTube, Music & Kids)
+  function mountNavButtons() {
+    if (document.getElementById('__yt_mac_nav_bar__')) return;
+    if (!document.body) return;
+
+    if (!document.getElementById('__yt_mac_nav_styles__')) {
+      const style = document.createElement('style');
+      style.id = '__yt_mac_nav_styles__';
+      style.textContent = `
+        #__yt_mac_nav_bar__ {
+          display: inline-flex;
+          align-items: center;
+          gap: 2px;
+          margin: 0 6px 0 2px;
+          flex-shrink: 0;
+        }
+        #__yt_mac_nav_bar__.floating {
+          position: fixed;
+          bottom: 18px;
+          left: 18px;
+          z-index: 2147483001;
+          background: rgba(24, 24, 24, 0.85);
+          backdrop-filter: blur(10px);
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          border-radius: 999px;
+          padding: 4px 6px;
+          box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+        }
+        :fullscreen #__yt_mac_nav_bar__,
+        :-webkit-full-screen #__yt_mac_nav_bar__ {
+          display: none !important;
+        }
+        .__yt_mac_nav_btn__ {
+          width: 34px;
+          height: 34px;
+          border-radius: 50%;
+          border: none;
+          background: transparent;
+          color: var(--yt-spec-text-primary, #0f0f0f);
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          padding: 0;
+          transition: background 0.15s ease;
+        }
+        html[dark] .__yt_mac_nav_btn__,
+        #__yt_mac_nav_bar__.floating .__yt_mac_nav_btn__ {
+          color: #f1f1f1;
+        }
+        .__yt_mac_nav_btn__:hover {
+          background: rgba(128, 128, 128, 0.22);
+        }
+        .__yt_mac_nav_btn__:active {
+          background: rgba(128, 128, 128, 0.36);
+        }
+      `;
+      (document.head || document.documentElement).appendChild(style);
+    }
+
+    function makeNavSvg(pathD) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('width', '19');
+      svg.setAttribute('height', '19');
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('fill', 'currentColor');
+      p.setAttribute('d', pathD);
+      svg.appendChild(p);
+      return svg;
+    }
+
+    const bar = document.createElement('div');
+    bar.id = '__yt_mac_nav_bar__';
+
+    const backBtn = document.createElement('button');
+    backBtn.className = '__yt_mac_nav_btn__';
+    backBtn.title = 'Back';
+    backBtn.appendChild(makeNavSvg('M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z'));
+    backBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.history.back();
+    });
+
+    const fwdBtn = document.createElement('button');
+    fwdBtn.className = '__yt_mac_nav_btn__';
+    fwdBtn.title = 'Forward';
+    fwdBtn.appendChild(makeNavSvg('M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z'));
+    fwdBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.history.forward();
+    });
+
+    bar.append(backBtn, fwdBtn);
+
+    // On main YouTube desktop, mount cleanly inside the top header bar next to the menu/logo
+    const mastheadStart = document.querySelector('ytd-masthead #start');
+    if (mastheadStart && window.location.hostname === 'www.youtube.com') {
+      const guideBtn = mastheadStart.querySelector('#guide-button');
+      if (guideBtn && guideBtn.nextSibling) {
+        mastheadStart.insertBefore(bar, guideBtn.nextSibling);
+      } else {
+        mastheadStart.appendChild(bar);
+      }
+    } else {
+      // On YouTube Music / YouTube Kids, show floating pill with Back, Forward & YouTube Home
+      const homeBtn = document.createElement('button');
+      homeBtn.className = '__yt_mac_nav_btn__';
+      homeBtn.title = 'YouTube Home';
+      homeBtn.appendChild(makeNavSvg('M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z'));
+      homeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        window.location.href = 'https://www.youtube.com';
+      });
+      bar.appendChild(homeBtn);
+      bar.classList.add('floating');
+      document.body.appendChild(bar);
+    }
+  }
+
   function startObserver() {
     applyCosmeticStyles();
+    mountNavButtons();
     const observer = new MutationObserver(() => {
       handleActiveAd();
+      mountNavButtons();
     });
     observer.observe(document.documentElement, {
       childList: true,
@@ -553,7 +675,10 @@
       attributes: true,
       attributeFilter: ['class'],
     });
-    setInterval(handleActiveAd, 250);
+    setInterval(() => {
+      handleActiveAd();
+      mountNavButtons();
+    }, 250);
   }
 
   if (document.readyState === 'loading') {
