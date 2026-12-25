@@ -26,9 +26,9 @@ Mọi bản build mới từ GitHub Actions đều được tự động cập n
    * Ẩn thẻ Sponsored ngoài trang chủ/tìm kiếm cùng khung cha (`:has()`) để không để lại ô trống.
 3. **Tầng SponsorBlock (`src/sponsorblock.rs` + `assets/scripts/sponsorblock.js`):**
    * Backend Rust gọi API `sponsor.ajay.app` bằng SHA-256 hash prefix (bảo vệ quyền riêng tư), cache trong bộ nhớ và gửi mốc thời gian qua IPC để tự động tua qua đoạn nhà tài trợ, tự quảng cáo, intro, outro.
-4. **Trải nghiệm macOS bản địa (`src/menu.rs`, `src/config.rs`, `src/main.rs`):**
-   * Thanh menu macOS đầy đủ (TubeNoad, Edit `Cmd+C/V/A`, Navigate `Cmd+R`/`Cmd+[`/`Cmd+]`, AdBlock toggles, Window).
-   * Logo riêng hiển thị ngay trên macOS Dock (`assets/icon.png`) và đóng gói `.app` (`assets/icon.icns`).
+4. **Trải nghiệm bản địa & Theo dõi lỗi quảng cáo (`src/menu.rs`, `src/config.rs`, `src/tracker.rs`):**
+   * Thanh menu đầy đủ (Navigate, AdBlock toggles, Window), logo riêng trên Dock/Taskbar.
+   * **Tracking cục bộ (`ad_events.jsonl`):** Tự động ghi nhận sự kiện mỗi khi quảng cáo lọt qua (`ad_shown`), cảnh báo Anti-Adblock (`interruption_detected`, `enforcement_popup`) hoặc bị phạt delay > 4 giây (`playback_delay`) vào file cục bộ (`~/Library/Application Support/tubenoad/ad_events.jsonl` trên macOS, `%APPDATA%\tubenoad\ad_events.jsonl` trên Windows; xoay vòng tự động ở 2 MB). Mở/xóa trực tiếp từ menu **AdBlock**.
    * Lưu cấu hình người dùng tại `~/Library/Application Support/tubenoad/config.json`.
 
 ## Cấu trúc thư mục

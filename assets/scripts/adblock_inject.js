@@ -9,9 +9,51 @@
       adblockEnabled: true,
       sponsorblockEnabled: true,
       hideShorts: false,
+      adTrackingEnabled: true,
     },
     window.__YT_MAC_CONFIG__ || {}
   );
+
+  // Local diagnostic event reporter (deduplicated with 10s cooldown per event+video)
+  const trackedCooldowns = new Map();
+  function currentVideoId() {
+    try {
+      const u = new URL(window.location.href);
+      if (u.pathname === '/watch') return u.searchParams.get('v');
+      if (u.pathname.startsWith('/shorts/')) return u.pathname.split('/')[2] || null;
+    } catch (_) {}
+    return null;
+  }
+
+  function trackAdEvent(eventType, extra) {
+    if (!window.__YT_MAC_CONFIG__.adTrackingEnabled) return;
+    if (!window.ipc || typeof window.ipc.postMessage !== 'function') return;
+
+    const vid = currentVideoId() || 'none';
+    const key = `${eventType}:${vid}`;
+    const now = Date.now();
+    const last = trackedCooldowns.get(key) || 0;
+    if (now - last < 10000) return;
+    trackedCooldowns.set(key, now);
+
+    try {
+      const player = document.querySelector('#movie_player');
+      window.ipc.postMessage(
+        JSON.stringify(
+          Object.assign(
+            {
+              type: 'ad_event',
+              event_type: eventType,
+              video_id: vid === 'none' ? null : vid,
+              url: window.location.href,
+              player_classes: player ? player.className : null,
+            },
+            extra || {}
+          )
+        )
+      );
+    } catch (_) {}
+  }
 
   // Disguise patched functions so native-code checks (fn.toString()) pass
   const nativeFnMap = new WeakMap();
@@ -257,7 +299,43 @@
         text.includes('ad blocker') ||
         text.includes('trình chặn quảng cáo')
       ) {
+        trackAdEvent('interruption_detected', {
+          detail: `tag=${el.tagName} class=${el.className || ''} text=${(el.textContent || '').trim().slice(0, 140)}`,
+        });
         el.remove();
+      }
+    }
+  }
+
+  // Track silent >4s playback start delays on /watch (catches hidden anti-adblock penalties)
+  let watchNavStartMs = 0;
+  let watchNavVideoId = null;
+  let watchPlayLogged = false;
+
+  function checkWatchPlaybackDelay() {
+    const vid = currentVideoId();
+    if (window.location.pathname !== '/watch' || !vid) {
+      watchNavVideoId = null;
+      watchPlayLogged = false;
+      return;
+    }
+    if (vid !== watchNavVideoId) {
+      watchNavVideoId = vid;
+      watchNavStartMs = performance.now();
+      watchPlayLogged = false;
+      return;
+    }
+    if (!watchPlayLogged) {
+      const video = document.querySelector('video.html5-main-video');
+      if (video && video.currentTime > 0.5 && !isAdActive()) {
+        watchPlayLogged = true;
+        const delayMs = Math.round(performance.now() - watchNavStartMs);
+        if (delayMs >= 4000) {
+          trackAdEvent('playback_delay', {
+            delay_ms: delayMs,
+            detail: `delayed_start=${delayMs}ms`,
+          });
+        }
       }
     }
   }
@@ -265,10 +343,19 @@
   function handleActiveAd() {
     if (!window.__YT_MAC_CONFIG__.adblockEnabled) return;
 
+    checkWatchPlaybackDelay();
+
     const video = document.querySelector('video.html5-main-video');
     const adActive = isAdActive();
 
     if (adActive) {
+      const overlayEl = document.querySelector(
+        '.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytp-ad-visit-advertiser-button'
+      );
+      trackAdEvent('ad_shown', {
+        detail: `overlay=${overlayEl ? overlayEl.className : 'none'} text=${(overlayEl ? overlayEl.textContent : '').trim().slice(0, 140)}`,
+      });
+
       if (video) {
         if (wasMutedBeforeAd === null) {
           wasMutedBeforeAd = video.muted;
@@ -308,6 +395,9 @@
     // Dismiss YouTube anti-adblock enforcement popup & interruption snackbar
     const enforcement = document.querySelector('ytd-enforcement-message-view-model');
     if (enforcement) {
+      trackAdEvent('enforcement_popup', {
+        detail: (enforcement.textContent || '').trim().slice(0, 160),
+      });
       const dialog = enforcement.closest('tp-yt-paper-dialog');
       if (dialog) dialog.remove();
       const backdrop = document.querySelector('tp-yt-iron-overlay-backdrop');

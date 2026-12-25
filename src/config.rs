@@ -2,11 +2,17 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub adblock_enabled: bool,
     pub sponsorblock_enabled: bool,
     pub hide_shorts: bool,
+    #[serde(default = "default_true")]
+    pub ad_tracking_enabled: bool,
     pub sponsorblock_categories: Vec<String>,
 }
 
@@ -16,6 +22,7 @@ impl Default for AppConfig {
             adblock_enabled: true,
             sponsorblock_enabled: true,
             hide_shorts: false,
+            ad_tracking_enabled: true,
             sponsorblock_categories: vec![
                 "sponsor".to_string(),
                 "selfpromo".to_string(),

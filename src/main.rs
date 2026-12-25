@@ -7,6 +7,7 @@ mod blocker;
 mod config;
 mod menu;
 mod sponsorblock;
+mod tracker;
 
 use config::AppConfig;
 use muda::MenuEvent;
@@ -17,6 +18,7 @@ use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::WindowBuilder;
+use tracker::{AdEventPayload, AdTracker};
 use wry::WebViewBuilder;
 
 #[cfg(target_os = "macos")]
@@ -65,14 +67,19 @@ enum UserEvent {
 enum IpcMessage {
     #[serde(rename = "sponsorblock_fetch")]
     SponsorBlockFetch { video_id: String },
+    #[serde(rename = "ad_event")]
+    AdEvent {
+        #[serde(flatten)]
+        payload: AdEventPayload,
+    },
     #[serde(rename = "debug_log")]
     DebugLog { message: String },
 }
 
 fn build_init_config_script(cfg: &AppConfig) -> String {
     format!(
-        "window.__YT_MAC_CONFIG__ = {{ adblockEnabled: {}, sponsorblockEnabled: {}, hideShorts: {} }};",
-        cfg.adblock_enabled, cfg.sponsorblock_enabled, cfg.hide_shorts
+        "window.__YT_MAC_CONFIG__ = {{ adblockEnabled: {}, sponsorblockEnabled: {}, hideShorts: {}, adTrackingEnabled: {} }};",
+        cfg.adblock_enabled, cfg.sponsorblock_enabled, cfg.hide_shorts, cfg.ad_tracking_enabled
     )
 }
 
@@ -88,6 +95,7 @@ fn main() -> wry::Result<()> {
 
     let runtime = tokio::runtime::Runtime::new().expect("Failed to initialize Tokio runtime");
     let sb_client = SponsorBlockClient::new();
+    let ad_tracker = AdTracker::new();
     let app_config = Arc::new(Mutex::new(AppConfig::load()));
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -216,6 +224,7 @@ fn main() -> wry::Result<()> {
     let ipc_proxy = proxy.clone();
     let ipc_rt = runtime.handle().clone();
     let ipc_sb = sb_client.clone();
+    let ipc_tracker = ad_tracker.clone();
     let ipc_cfg = Arc::clone(&app_config);
 
     let webview = WebViewBuilder::new()
@@ -241,6 +250,14 @@ fn main() -> wry::Result<()> {
                         let segments = client.fetch_segments(&video_id, &categories).await;
                         let _ = ev_proxy.send_event(UserEvent::SponsorSegments { video_id, segments });
                     });
+                }
+                Ok(IpcMessage::AdEvent { payload }) => {
+                    let tracking_enabled = ipc_cfg.lock().unwrap().ad_tracking_enabled;
+                    if tracking_enabled {
+                        if let Err(e) = ipc_tracker.record(payload) {
+                            eprintln!("[tracker] Failed to record ad event: {e}");
+                        }
+                    }
                 }
                 Ok(IpcMessage::DebugLog { message }) => {
                     println!("{}", message);
@@ -328,6 +345,21 @@ fn main() -> wry::Result<()> {
                         "window.__YT_MAC_UPDATE_CONFIG__ && window.__YT_MAC_UPDATE_CONFIG__({{ hideShorts: {} }});",
                         enabled
                     ));
+                } else if id == menus.toggle_ad_tracking.id() {
+                    let enabled = menus.toggle_ad_tracking.is_checked();
+                    {
+                        let mut cfg = app_config.lock().unwrap();
+                        cfg.ad_tracking_enabled = enabled;
+                        let _ = cfg.save();
+                    }
+                    let _ = webview.evaluate_script(&format!(
+                        "window.__YT_MAC_UPDATE_CONFIG__ && window.__YT_MAC_UPDATE_CONFIG__({{ adTrackingEnabled: {} }});",
+                        enabled
+                    ));
+                } else if id == menus.open_ad_log.id() {
+                    ad_tracker.open_in_os();
+                } else if id == menus.clear_ad_log.id() {
+                    let _ = ad_tracker.clear();
                 }
             }
             _ => {}
