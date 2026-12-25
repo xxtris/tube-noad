@@ -905,15 +905,18 @@
           height: 24px;
           pointer-events: none;
         }
+        .__yt_mac_ytp_btn__.ytp-btn-active svg path {
+          fill: #ff2b2b !important;
+        }
         .__yt_mac_ytp_btn__.ytp-btn-active::after {
           content: "";
           position: absolute;
           left: 12px;
           right: 12px;
-          bottom: 8px;
+          bottom: 6px;
           height: 3px;
           border-radius: 2px;
-          background: #f00;
+          background: #ff2b2b;
         }
       `;
       (document.head || document.documentElement).appendChild(style);
@@ -959,8 +962,10 @@
     }
     const isLive = Boolean(document.querySelector('#movie_player .ytp-live'));
     loopBtn.style.display = isLive ? 'none' : '';
-    loopBtn.classList.toggle('ytp-btn-active', Boolean(video.loop));
-    loopBtn.setAttribute('aria-pressed', String(Boolean(video.loop)));
+    const isLooping = Boolean(video.loop);
+    loopBtn.classList.toggle('ytp-btn-active', isLooping);
+    loopBtn.setAttribute('aria-pressed', String(isLooping));
+    loopBtn.title = isLooping ? 'Loop: ON' : 'Loop: OFF';
 
     // PiP button (only shown when current browser/WebView supports PiP)
     let pipBtn = document.getElementById('__yt_mac_pip_btn__');

@@ -536,6 +536,9 @@
         position: relative;
         opacity: 1;
       }
+      .__yt_mac_icon_btn__.loop-active svg path {
+        fill: #ff2b2b !important;
+      }
       .__yt_mac_icon_btn__.cc-active::after {
         content: "";
         position: absolute;
@@ -544,7 +547,7 @@
         bottom: 6px;
         height: 3px;
         border-radius: 2px;
-        background: #f00;
+        background: #ff2b2b;
       }
       #__yt_mac_captions__ {
         position: absolute;
@@ -1280,6 +1283,8 @@
     loopBtn.addEventListener('click', () => {
       video.loop = !video.loop;
       loopBtn.classList.toggle('cc-active', video.loop);
+      loopBtn.classList.toggle('loop-active', video.loop);
+      loopBtn.title = video.loop ? 'Loop: ON' : 'Loop: OFF';
     });
 
     const postIpc = (obj) => {
