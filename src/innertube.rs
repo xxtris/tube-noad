@@ -200,13 +200,20 @@ impl InnerTubeClient {
             None
         };
 
-        self.cache.write().await.insert(
-            video_id.to_string(),
-            CachedStream {
-                fetched_at: Instant::now(),
-                info: result.clone(),
-            },
-        );
+        {
+            let mut guard = self.cache.write().await;
+            guard.retain(|_, v| v.fetched_at.elapsed() < CACHE_TTL);
+            if guard.len() >= 64 {
+                guard.clear();
+            }
+            guard.insert(
+                video_id.to_string(),
+                CachedStream {
+                    fetched_at: Instant::now(),
+                    info: result.clone(),
+                },
+            );
+        }
 
         result
     }

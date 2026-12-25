@@ -8,6 +8,8 @@
   let activeStream = null;
   let activeDestroyFn = null;
   let fallbackTimer = null;
+  let activeLockTimer = null;
+  let activeCrossfadeRaf = null;
   let nativeMutedForWarmup = false;
   let handedOffVideoId = null;
   let savedVolume = 1.0;
@@ -70,12 +72,21 @@
       clearTimeout(fallbackTimer);
       fallbackTimer = null;
     }
+    if (activeLockTimer) {
+      clearInterval(activeLockTimer);
+      activeLockTimer = null;
+    }
+    if (activeCrossfadeRaf) {
+      cancelAnimationFrame(activeCrossfadeRaf);
+      activeCrossfadeRaf = null;
+    }
     if (activeDestroyFn) {
       try {
         activeDestroyFn();
       } catch (_) {}
       activeDestroyFn = null;
     }
+    window.__YT_MAC_HYBRID_SEEK__ = null;
     const existing = document.getElementById('__yt_mac_hybrid_root__');
     if (existing) existing.remove();
     activeStream = null;
@@ -161,8 +172,9 @@
         } catch (_) {}
 
         if (p < 1) {
-          requestAnimationFrame(step);
+          activeCrossfadeRaf = requestAnimationFrame(step);
         } else {
+          activeCrossfadeRaf = null;
           handoffInProgress = false;
           try {
             nativeVideo.volume = targetVol;
@@ -171,7 +183,7 @@
           destroyHybridOverlay();
         }
       };
-      requestAnimationFrame(step);
+      activeCrossfadeRaf = requestAnimationFrame(step);
     };
 
     try {
@@ -186,10 +198,12 @@
       nativeVideo.play().catch(() => {});
 
       let checks = 0;
-      const lockTimer = setInterval(() => {
+      if (activeLockTimer) clearInterval(activeLockTimer);
+      activeLockTimer = setInterval(() => {
         checks++;
         if (!document.getElementById('__yt_mac_hybrid_video__')) {
-          clearInterval(lockTimer);
+          clearInterval(activeLockTimer);
+          activeLockTimer = null;
           handoffInProgress = false;
           return;
         }
@@ -197,7 +211,8 @@
         // Gently nudge native playbackRate to lock phase within 45ms without a second seek
         if (nativeVideo.readyState >= 3 && !nativeVideo.paused) {
           if (Math.abs(diff) <= 0.045 || checks >= 24) {
-            clearInterval(lockTimer);
+            clearInterval(activeLockTimer);
+            activeLockTimer = null;
             nativeVideo.playbackRate = targetRate;
             startCrossfade();
             return;
@@ -211,7 +226,8 @@
           }
         }
         if (checks >= 35) {
-          clearInterval(lockTimer);
+          clearInterval(activeLockTimer);
+          activeLockTimer = null;
           immediateFinish();
         }
       }, 40);
@@ -904,17 +920,56 @@
     activeDestroyFn = () => {
       destroyed = true;
       abortCtrl.abort();
-      if (pumpTimer) clearInterval(pumpTimer);
-      if (hideControlsTimer) clearTimeout(hideControlsTimer);
+      if (pumpTimer) {
+        clearInterval(pumpTimer);
+        pumpTimer = null;
+      }
+      if (hideControlsTimer) {
+        clearTimeout(hideControlsTimer);
+        hideControlsTimer = null;
+      }
+      window.__YT_MAC_HYBRID_SEEK__ = null;
+
+      // Explicitly release MSE SourceBuffers & GPU media decoder memory
+      try {
+        if (ms && ms.readyState === 'open') {
+          if (vBuf) {
+            try {
+              if (vBuf.updating) vBuf.abort();
+              ms.removeSourceBuffer(vBuf);
+            } catch (_) {}
+          }
+          if (aBuf) {
+            try {
+              if (aBuf.updating) aBuf.abort();
+              ms.removeSourceBuffer(aBuf);
+            } catch (_) {}
+          }
+          try {
+            ms.endOfStream();
+          } catch (_) {}
+        }
+      } catch (_) {}
+
+      vBuf = null;
+      aBuf = null;
+      vSegments = [];
+      aSegments = [];
+      activeCaptionCues = [];
+      vLoaded.clear();
+      aLoaded.clear();
+
       try {
         video.pause();
         video.removeAttribute('src');
+        video.srcObject = null;
         video.load();
       } catch (_) {}
       if (objectUrl) {
         try {
           URL.revokeObjectURL(objectUrl);
         } catch (_) {}
+        objectUrl = null;
       }
     };
 
