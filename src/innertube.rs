@@ -25,12 +25,21 @@ pub struct MediaTrack {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CaptionTrack {
+    pub label: String,
+    pub lang: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HybridStreamInfo {
     pub video_id: String,
     pub title: String,
     pub duration_secs: f64,
     pub audio_track: MediaTrack,
     pub video_tracks: Vec<MediaTrack>,
+    #[serde(default)]
+    pub caption_tracks: Vec<CaptionTrack>,
 }
 
 struct CachedStream {
@@ -175,6 +184,16 @@ impl InnerTubeClient {
             info.audio_track.url = self.register_stream_id(info.audio_track.url).await;
             for track in &mut info.video_tracks {
                 track.url = self.register_stream_id(track.url.clone()).await;
+            }
+            for cap in &mut info.caption_tracks {
+                let vtt_url = if cap.url.contains("fmt=") {
+                    cap.url.clone()
+                } else if cap.url.contains('?') {
+                    format!("{}&fmt=vtt", cap.url)
+                } else {
+                    format!("{}?fmt=vtt", cap.url)
+                };
+                cap.url = self.register_stream_id(vtt_url).await;
             }
             Some(info)
         } else {
@@ -339,12 +358,50 @@ pub fn parse_innertube_response(
     }
     video_tracks.sort_by(|a, b| b.height.cmp(&a.height));
 
+    let mut caption_tracks = Vec::new();
+    if let Some(tracks) = data
+        .get("captions")
+        .and_then(|c| c.get("playerCaptionsTracklistRenderer"))
+        .and_then(|r| r.get("captionTracks"))
+        .and_then(|a| a.as_array())
+    {
+        for ct in tracks {
+            let Some(url) = ct.get("baseUrl").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let lang = ct
+                .get("languageCode")
+                .and_then(|v| v.as_str())
+                .unwrap_or("und")
+                .to_string();
+            let label = ct
+                .get("name")
+                .and_then(|n| {
+                    n.get("simpleText").and_then(|v| v.as_str()).or_else(|| {
+                        n.get("runs")
+                            .and_then(|r| r.as_array())
+                            .and_then(|arr| arr.first())
+                            .and_then(|f| f.get("text"))
+                            .and_then(|v| v.as_str())
+                    })
+                })
+                .unwrap_or(&lang)
+                .to_string();
+            caption_tracks.push(CaptionTrack {
+                label,
+                lang,
+                url: url.to_string(),
+            });
+        }
+    }
+
     Some(HybridStreamInfo {
         video_id: video_id.to_string(),
         title,
         duration_secs,
         audio_track,
         video_tracks,
+        caption_tracks,
     })
 }
 

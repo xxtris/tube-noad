@@ -19,6 +19,8 @@
     volume: 'M8,21 L12,21 L17,26 L17,10 L12,15 L8,15 L8,21 Z M19,14 L19,22 C20.48,21.32 21.5,19.77 21.5,18 C21.5,16.26 20.48,14.74 19,14 Z M19,11.29 C21.89,12.15 24,14.83 24,18 C24,21.17 21.89,23.85 19,24.71 L19,26.77 C23.01,25.86 26,22.28 26,18 C26,13.72 23.01,10.14 19,9.23 L19,11.29 Z',
     muted: 'M21.48,17.98 C21.48,16.24 20.46,14.72 19,13.98 L19,16.19 L21.45,18.64 C21.47,18.42 21.48,18.2 21.48,17.98 Z M24,17.98 C24,18.92 23.8,19.8 23.46,20.62 L24.97,22.13 C25.63,20.89 26,19.48 26,17.98 C26,13.7 23.01,10.12 19,9.21 L19,11.27 C21.89,12.13 24,14.81 24,17.98 Z M9.27,9 L8,10.27 L12.73,15 L8,15 L8,21 L12,21 L17,26 L17,19.27 L21.25,23.52 C20.58,24.04 19.83,24.45 19,24.7 L19,26.76 C20.38,26.45 21.63,25.81 22.69,24.95 L24.73,27 L26,25.73 L17,16.73 L9.27,9 Z M17,10 L14.91,12.09 L17,14.18 L17,10 Z',
     settings: 'm 23.94,18.78 c .03,-0.25 .05,-0.51 .05,-0.78 0,-0.27 -0.02,-0.52 -0.05,-0.78 l 1.68,-1.32 c .15,-0.12 .19,-0.33 .09,-0.51 l -1.6,-2.76 c -0.09,-0.17 -0.31,-0.24 -0.48,-0.17 l -1.99,.8 c -0.41,-0.32 -0.86,-0.58 -1.35,-0.78 l -0.30,-2.12 c -0.02,-0.19 -0.19,-0.33 -0.39,-0.33 l -3.2,0 c -0.2,0 -0.36,.14 -0.39,.33 l -0.30,2.12 c -0.48,.2 -0.93,.47 -1.35,.78 l -1.99,-0.8 c -0.18,-0.07 -0.39,0 -0.48,.17 l -1.6,2.76 c -0.10,.17 -0.05,.39 .09,.51 l 1.68,1.32 c -0.03,.25 -0.05,.52 -0.05,.78 0,.26 .02,.52 .05,.78 l -1.68,1.32 c -0.15,.12 -0.19,.33 -0.09,.51 l 1.6,2.76 c .09,.17 .31,.24 .48,.17 l 1.99,-0.8 c .41,.32 .86,.58 1.35,.78 l .30,2.12 c .02,.19 .19,.33 .39,.33 l 3.2,0 c .2,0 .36,-0.14 .39,-0.33 l .30,-2.12 c .48,-0.2 .93,-0.47 1.35,-0.78 l 1.99,.8 c .18,.07 .39,0 .48,-0.17 l 1.6,-2.76 c .09,-0.17 .05,-0.39 -0.09,-0.51 l -1.68,-1.32 0,0 z m -5.94,2.01 c -1.54,0 -2.8,-1.25 -2.8,-2.8 0,-1.54 1.25,-2.8 2.8,-2.8 1.54,0 2.8,1.25 2.8,2.8 0,1.54 -1.25,2.8 -2.8,2.8 l 0,0 z',
+    subtitles: 'M11,11 C9.89,11 9,11.9 9,13 L9,23 C9,24.1 9.89,25 11,25 L25,25 C26.1,25 27,24.1 27,23 L27,13 C27,11.9 26.1,11 25,11 L11,11 Z M17,17 L15.5,17 L15.5,16.5 L13.5,16.5 L13.5,19.5 L15.5,19.5 L15.5,19 L17,19 L17,20 C17,20.55 16.55,21 16,21 L13,21 C12.45,21 12,20.55 12,20 L12,16 C12,15.45 12.45,15 13,15 L16,15 C16.55,15 17,15.45 17,16 L17,17 Z M24,17 L22.5,17 L22.5,16.5 L20.5,16.5 L20.5,19.5 L22.5,19.5 L22.5,19 L24,19 L24,20 C24,20.55 23.55,21 23,21 L20,21 C19.45,21 19,20.55 19,20 L19,16 C19,15.45 19.45,15 20,15 L23,15 C23.55,15 24,15.45 24,16 L24,17 Z',
+    theater: 'M28,11 L8,11 L8,25 L28,25 L28,11 Z M26,23 L10,23 L10,13 L26,13 L26,23 Z',
     pip: 'M25,17 L17,17 L17,23 L25,23 L25,17 L25,17 Z M29,25 L29,10.98 C29,9.88 28.1,9 27,9 L9,9 C7.9,9 7,9.88 7,10.98 L7,25 C7,26.1 7.9,27 9,27 L27,27 C28.1,27 29,26.1 29,25 L29,25 Z M27,25.02 L9,25.02 L9,10.97 L27,10.97 L27,25.02 L27,25.02 Z',
     fullscreen: 'm 10,16 2,0 0,-4 4,0 0,-2 L 10,10 l 0,6 0,0 z M 20,10 l 0,2 4,0 0,4 2,0 L 26,10 l -6,0 0,0 z M 24,24 l -4,0 0,2 L 26,26 l 0,-6 -2,0 0,4 0,0 z M 12,20 l -2,0 0,6 6,0 0,-2 -4,0 0,-4 0,0 z',
   };
@@ -477,6 +479,41 @@
       .__yt_mac_icon_btn__:hover {
         opacity: 1;
       }
+      .__yt_mac_icon_btn__.cc-active {
+        position: relative;
+        opacity: 1;
+      }
+      .__yt_mac_icon_btn__.cc-active::after {
+        content: "";
+        position: absolute;
+        left: 9px;
+        right: 9px;
+        bottom: 6px;
+        height: 3px;
+        border-radius: 2px;
+        background: #f00;
+      }
+      #__yt_mac_captions__ {
+        position: absolute;
+        left: 50%;
+        bottom: 64px;
+        transform: translateX(-50%);
+        max-width: 82%;
+        text-align: center;
+        pointer-events: none;
+        z-index: 5;
+        display: none;
+      }
+      #__yt_mac_captions__ span {
+        display: inline-block;
+        background: rgba(8, 8, 8, 0.78);
+        color: #fff;
+        font-size: 18px;
+        line-height: 1.35;
+        padding: 3px 10px;
+        border-radius: 4px;
+        white-space: pre-wrap;
+      }
       .__yt_mac_vol_wrap__ {
         display: flex;
         align-items: center;
@@ -640,23 +677,45 @@
     const right = document.createElement('div');
     right.className = '__yt_mac_group__';
 
+    const ccBtn = document.createElement('button');
+    ccBtn.className = '__yt_mac_icon_btn__';
+    ccBtn.title = 'Subtitles/closed captions (c)';
+    setBtnIcon(ccBtn, 'subtitles');
+    const availableCaptions = Array.isArray(stream.caption_tracks) ? stream.caption_tracks : [];
+    if (!availableCaptions.length) {
+      ccBtn.style.opacity = '0.35';
+    }
+
     const settingsBtn = document.createElement('button');
     settingsBtn.className = '__yt_mac_icon_btn__';
+    settingsBtn.title = 'Settings';
     setBtnIcon(settingsBtn, 'settings');
 
     const pipBtn = document.createElement('button');
     pipBtn.className = '__yt_mac_icon_btn__';
+    pipBtn.title = 'Picture-in-Picture';
     setBtnIcon(pipBtn, 'pip');
+
+    const theaterBtn = document.createElement('button');
+    theaterBtn.className = '__yt_mac_icon_btn__';
+    theaterBtn.title = 'Theater mode (t)';
+    setBtnIcon(theaterBtn, 'theater');
 
     const fsBtn = document.createElement('button');
     fsBtn.className = '__yt_mac_icon_btn__';
+    fsBtn.title = 'Full screen (f)';
     setBtnIcon(fsBtn, 'fullscreen');
 
-    right.append(settingsBtn, pipBtn, fsBtn);
+    right.append(ccBtn, settingsBtn, pipBtn, theaterBtn, fsBtn);
     row.append(left, right);
     controls.append(progressWrap, row);
 
-    // YouTube-style settings popover (Speed & Quality)
+    const captionBox = document.createElement('div');
+    captionBox.id = '__yt_mac_captions__';
+    const captionSpan = document.createElement('span');
+    captionBox.appendChild(captionSpan);
+
+    // YouTube-style settings popover (Speed, Quality & Subtitles)
     const settingsMenu = document.createElement('div');
     settingsMenu.className = '__yt_mac_settings_menu__';
 
@@ -691,7 +750,29 @@
     qualityRow.append(qualityLbl, qualitySel);
     settingsMenu.append(speedRow, qualityRow);
 
-    root.append(video, controls, settingsMenu);
+    let captionSel = null;
+    if (availableCaptions.length) {
+      const capRow = document.createElement('div');
+      capRow.className = '__yt_mac_menu_row__';
+      const capLbl = document.createElement('span');
+      capLbl.textContent = 'Subtitles';
+      captionSel = document.createElement('select');
+      captionSel.className = '__yt_mac_menu_select__';
+      const offOpt = document.createElement('option');
+      offOpt.value = '';
+      offOpt.textContent = 'Off';
+      captionSel.appendChild(offOpt);
+      for (const ct of availableCaptions) {
+        const opt = document.createElement('option');
+        opt.value = ct.url;
+        opt.textContent = ct.label;
+        captionSel.appendChild(opt);
+      }
+      capRow.append(capLbl, captionSel);
+      settingsMenu.append(capRow);
+    }
+
+    root.append(video, captionBox, controls, settingsMenu);
 
     if (getComputedStyle(host).position === 'static') {
       host.style.position = 'relative';
@@ -714,6 +795,111 @@
     let vFailures = 0;
     let aFailures = 0;
     let currentVideoTrack = selectedTrack;
+    let activeCaptionUrl = '';
+    let activeCaptionCues = [];
+
+    function parseVttTime(str) {
+      const parts = str.trim().split(':');
+      if (parts.length === 3) {
+        return parseFloat(parts[0]) * 3600 + parseFloat(parts[1]) * 60 + parseFloat(parts[2]);
+      }
+      if (parts.length === 2) {
+        return parseFloat(parts[0]) * 60 + parseFloat(parts[1]);
+      }
+      return NaN;
+    }
+
+    function parseVtt(vttText) {
+      const cues = [];
+      const blocks = vttText.replace(/\r/g, '').split(/\n\n+/);
+      for (const block of blocks) {
+        const lines = block.split('\n').filter(Boolean);
+        const timeLineIdx = lines.findIndex((l) => l.includes('-->'));
+        if (timeLineIdx === -1) continue;
+        const [startStr, endPart] = lines[timeLineIdx].split('-->');
+        const endStr = (endPart || '').trim().split(/\s+/)[0];
+        const start = parseVttTime(startStr);
+        const end = parseVttTime(endStr);
+        if (!isFinite(start) || !isFinite(end)) continue;
+        const text = lines
+          .slice(timeLineIdx + 1)
+          .join('\n')
+          .replace(/<[^>]+>/g, '')
+          .trim();
+        if (text) cues.push({ start, end, text });
+      }
+      return cues;
+    }
+
+    function syncNativeCaptionsState(wantEnabled) {
+      try {
+        const ytCcBtn = document.querySelector('#movie_player .ytp-subtitles-button');
+        if (!ytCcBtn) return;
+        const currentlyOn = ytCcBtn.getAttribute('aria-pressed') === 'true';
+        if (currentlyOn !== wantEnabled) ytCcBtn.click();
+      } catch (_) {}
+    }
+
+    async function setCaptionTrack(trackUrl) {
+      activeCaptionUrl = trackUrl || '';
+      activeCaptionCues = [];
+      if (captionSel) captionSel.value = activeCaptionUrl;
+
+      if (!activeCaptionUrl) {
+        ccBtn.classList.remove('cc-active');
+        captionBox.style.display = 'none';
+        captionSpan.textContent = '';
+        syncNativeCaptionsState(false);
+        return;
+      }
+
+      ccBtn.classList.add('cc-active');
+      syncNativeCaptionsState(true);
+      try {
+        const buf = await fetchRange(activeCaptionUrl, 0, 524287, abortCtrl.signal);
+        if (destroyed || activeCaptionUrl !== trackUrl) return;
+        const text = new TextDecoder('utf-8').decode(buf);
+        activeCaptionCues = parseVtt(text);
+      } catch (_) {}
+    }
+
+    function updateCaptionDisplay(curSec) {
+      if (!activeCaptionUrl || !activeCaptionCues.length) {
+        captionBox.style.display = 'none';
+        return;
+      }
+      const match = activeCaptionCues.find((c) => curSec >= c.start && curSec <= c.end);
+      if (match) {
+        captionSpan.textContent = match.text;
+        captionBox.style.display = 'block';
+      } else {
+        captionBox.style.display = 'none';
+      }
+    }
+
+    function pickDefaultCaption() {
+      if (!availableCaptions.length) return null;
+      return (
+        availableCaptions.find((c) => c.lang.startsWith('vi')) ||
+        availableCaptions.find((c) => c.lang.startsWith('en')) ||
+        availableCaptions[0]
+      );
+    }
+
+    function toggleCaptions() {
+      if (!availableCaptions.length) return;
+      if (activeCaptionUrl) {
+        setCaptionTrack('');
+      } else {
+        const def = pickDefaultCaption();
+        if (def) setCaptionTrack(def.url);
+      }
+    }
+
+    function toggleTheaterMode() {
+      const ytSizeBtn = document.querySelector('#movie_player .ytp-size-button');
+      if (ytSizeBtn) ytSizeBtn.click();
+    }
 
     activeDestroyFn = () => {
       destroyed = true;
@@ -904,6 +1090,7 @@
               }
               timeLabel.textContent = `${formatTime(video.currentTime)} / ${formatTime(dur)}`;
             }
+            updateCaptionDisplay(video.currentTime);
           }, 250);
         } catch (err) {
           if (!destroyed && err && err.name !== 'AbortError') {
@@ -977,6 +1164,12 @@
         pumpTrack('video');
       } catch (_) {}
     });
+
+    ccBtn.addEventListener('click', toggleCaptions);
+    if (captionSel) {
+      captionSel.addEventListener('change', () => setCaptionTrack(captionSel.value));
+    }
+    theaterBtn.addEventListener('click', toggleTheaterMode);
 
     pipBtn.addEventListener('click', () => {
       if (document.pictureInPictureElement) {
@@ -1076,6 +1269,16 @@
         e.stopPropagation();
         video.muted = !video.muted;
         savedMuted = video.muted;
+      } else if (e.key === 'c' || e.key === 'C') {
+        e.preventDefault();
+        e.stopPropagation();
+        const cc = root.querySelector('[title^="Subtitles"]');
+        if (cc) cc.click();
+      } else if (e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        e.stopPropagation();
+        const ytSizeBtn = document.querySelector('#movie_player .ytp-size-button');
+        if (ytSizeBtn) ytSizeBtn.click();
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         e.stopPropagation();
