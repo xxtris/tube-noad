@@ -1,0 +1,92 @@
+name: Build TubeNoad (macOS & Windows)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS (Apple Silicon)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test
+
+      - name: Build and sign TubeNoad.app
+        run: |
+          chmod +x scripts/package_app.sh
+          ./scripts/package_app.sh
+          ditto -c -k --sequesterRsrc --keepParent dist/TubeNoad.app dist/TubeNoad-macOS-arm64.zip
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TubeNoad-macOS-arm64
+          path: dist/TubeNoad-macOS-arm64.zip
+
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test
+
+      - name: Build Windows release binary
+        run: cargo build --release
+
+      - name: Package TubeNoad.exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/tubenoad.exe dist/TubeNoad.exe
+          Compress-Archive -Path dist/TubeNoad.exe -DestinationPath dist/TubeNoad-Windows-x64.zip -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TubeNoad-Windows-x64
+          path: dist/TubeNoad-Windows-x64.zip
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/TubeNoad-macOS-arm64/TubeNoad-macOS-arm64.zip
+            artifacts/TubeNoad-Windows-x64/TubeNoad-Windows-x64.zip

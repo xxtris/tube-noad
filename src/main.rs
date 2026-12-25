@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 mod blocker;
 mod config;
 mod menu;
@@ -38,7 +43,12 @@ fn set_macos_dock_icon() {
 }
 
 const YOUTUBE_URL: &str = "https://www.youtube.com";
-const SAFARI_MAC_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+
+#[cfg(target_os = "macos")]
+const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+
+#[cfg(not(target_os = "macos"))]
+const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 #[derive(Debug)]
 enum UserEvent {
@@ -114,6 +124,14 @@ fn main() -> wry::Result<()> {
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .build(&event_loop)
         .expect("Failed to create window");
+
+    #[cfg(target_os = "windows")]
+    {
+        use tao::platform::windows::WindowExtWindows;
+        unsafe {
+            let _ = menus.menu.init_for_hwnd(window.hwnd() as isize);
+        }
+    }
 
     let test_probe_script = if test_url.is_some() {
         let spa_click_js = if test_spa {
@@ -202,7 +220,7 @@ fn main() -> wry::Result<()> {
 
     let webview = WebViewBuilder::new()
         .with_url(&initial_url)
-        .with_user_agent(SAFARI_MAC_USER_AGENT)
+        .with_user_agent(DEFAULT_USER_AGENT)
         .with_initialization_script(&init_script)
         .with_autoplay(true)
         .with_devtools(cfg!(debug_assertions))

@@ -7,6 +7,7 @@ use objc2_foundation::{NSError, NSString};
 #[cfg(target_os = "macos")]
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKWebView};
 
+#[allow(dead_code)]
 pub const CONTENT_RULES_JSON: &str = include_str!("../assets/content_rules.json");
 pub const ADBLOCK_SCRIPT: &str = include_str!("../assets/scripts/adblock_inject.js");
 pub const SPONSORBLOCK_SCRIPT: &str = include_str!("../assets/scripts/sponsorblock.js");

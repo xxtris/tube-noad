@@ -46,32 +46,32 @@ TubeNoad/
 ## Hướng dẫn cài đặt, chạy & kiểm thử
 
 ### Yêu cầu
-* macOS (Apple Silicon hoặc Intel)
-* Rust toolchain (`brew install rust` hoặc `rustup`)
+* **macOS** (Apple Silicon / Intel — dùng `WKWebView` có sẵn) hoặc **Windows 10/11** (dùng WebView2 có sẵn)
+* Rust toolchain (`brew install rust` trên macOS hoặc `rustup`)
 
 ### Chạy ứng dụng
 ```bash
 cargo run --release
 ```
 
-### Chạy Unit Test
-```bash
-cargo test
-```
+### Đóng gói
+* **macOS (`TubeNoad.app`):**
+  ```bash
+  ./scripts/package_app.sh
+  # Kết quả: dist/TubeNoad.app
+  ```
+* **Windows (`TubeNoad.exe`):**
+  ```powershell
+  cargo build --release
+  # Kết quả: target\release\tubenoad.exe (đã nhúng icon assets/icon.ico & ẩn cửa sổ console)
+  ```
 
-### Chạy Test đo thực tế trên một video YouTube (`--test-url`)
-Chế độ này tự động mở video, đo thời điểm bắt đầu phát, kiểm tra xem có bị `ad-showing` hay thông báo `"Experiencing interruptions?"` không rồi tự thoát sau 14 giây:
-```bash
-cargo build
-./target/debug/tubenoad --test-url 'https://www.youtube.com/watch?v=Ct6BUPvE2sM'
-```
+### Tự động build qua GitHub Actions
+Workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) tự động chạy `cargo test` và đóng gói:
+* `TubeNoad-macOS-arm64.zip` (`TubeNoad.app` đã ký ad-hoc)
+* `TubeNoad-Windows-x64.zip` (`TubeNoad.exe`)
 
-### Đóng gói thành `TubeNoad.app` cho macOS
-```bash
-cargo install cargo-bundle
-cargo bundle --release
-# File đóng gói nằm tại: target/release/bundle/osx/TubeNoad.app
-```
+Mỗi khi push tag dạng `v*` (ví dụ `git tag v0.1.0 && git push origin v0.1.0`), GitHub Actions sẽ tự động tạo **GitHub Release** đính kèm sẵn cả 2 bản cài đặt.
 
 ## Tài liệu xử lý sự cố & kinh nghiệm kỹ thuật
 Xem chi tiết toàn bộ các vấn đề thực tế đã gặp (quảng cáo Sponsored SPA, cảnh báo *"Experiencing interruptions?"*, phạt delay 3–5 giây, tách nền icon macOS...) và cách khắc phục tại [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
