@@ -1282,21 +1282,33 @@
       loopBtn.classList.toggle('cc-active', video.loop);
     });
 
-    video.addEventListener('leavepictureinpicture', () => {
+    const postIpc = (obj) => {
       if (window.ipc && typeof window.ipc.postMessage === 'function') {
-        try { window.ipc.postMessage(JSON.stringify({ type: 'restore_window' })); } catch (_) {}
+        try { window.ipc.postMessage(JSON.stringify(obj)); } catch (_) {}
       }
+    };
+
+    video.addEventListener('enterpictureinpicture', () => {
+      postIpc({ type: 'pip_state', active: true });
+    });
+    video.addEventListener('leavepictureinpicture', () => {
+      postIpc({ type: 'pip_state', active: false });
+      setTimeout(() => {
+        if (!video.paused) postIpc({ type: 'restore_window' });
+      }, 60);
     });
     let hybridWasWebkitPip = false;
     video.addEventListener('webkitpresentationmodechanged', () => {
       const mode = video.webkitPresentationMode;
       if (mode === 'picture-in-picture') {
         hybridWasWebkitPip = true;
+        postIpc({ type: 'pip_state', active: true });
       } else if (hybridWasWebkitPip) {
         hybridWasWebkitPip = false;
-        if (window.ipc && typeof window.ipc.postMessage === 'function') {
-          try { window.ipc.postMessage(JSON.stringify({ type: 'restore_window' })); } catch (_) {}
-        }
+        postIpc({ type: 'pip_state', active: false });
+        setTimeout(() => {
+          if (!video.paused) postIpc({ type: 'restore_window' });
+        }, 60);
       }
     });
 

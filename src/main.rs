@@ -73,6 +73,7 @@ const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Appl
 enum UserEvent {
     Menu(MenuEvent),
     Navigate(String),
+    PipState(bool),
     RestoreWindow,
     SponsorSegments {
         video_id: String,
@@ -110,6 +111,8 @@ enum IpcMessage {
     },
     #[serde(rename = "open_external")]
     OpenExternal { url: String },
+    #[serde(rename = "pip_state")]
+    PipState { active: bool },
     #[serde(rename = "restore_window")]
     RestoreWindow,
     #[serde(rename = "debug_log")]
@@ -327,7 +330,12 @@ fn main() -> wry::Result<()> {
                 chatLen = chatIframe.contentDocument && chatIframe.contentDocument.body ? chatIframe.contentDocument.body.innerText.length : -2;
               }} catch (e) {{ chatHref = 'err'; }}
             }}
-            log('FINAL_STATE mode=' + (hv ? 'HYBRID' : 'NATIVE') + ' url=' + location.pathname + ' playing=' + loggedPlay + ' ad=' + loggedAd + ' interrupt=' + loggedInterrupt + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' readyState=' + (v ? v.readyState : -1) + ' pState=' + (p && p.getPlayerState ? p.getPlayerState() : 'none') + ' chatHref=' + chatHref + ' chatLen=' + chatLen + ' errTxt=' + JSON.stringify(errEl ? errEl.innerText.trim().slice(0, 120) : ''));
+            const loopBtn = document.getElementById('__yt_mac_loop_btn__');
+            const pipBtn = document.getElementById('__yt_mac_pip_btn__');
+            const rc = document.querySelector('#movie_player .ytp-right-controls');
+            const lr = loopBtn ? loopBtn.getBoundingClientRect() : null;
+            const pr = pipBtn ? pipBtn.getBoundingClientRect() : null;
+            log('FINAL_STATE mode=' + (hv ? 'HYBRID' : 'NATIVE') + ' url=' + location.pathname + ' playing=' + loggedPlay + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' rc=' + Boolean(rc) + ' rcKids=' + (rc ? rc.children.length : -1) + ' loop=' + (lr ? Math.round(lr.width) + 'x' + Math.round(lr.height) + '@' + Math.round(lr.left) : 'none') + ' pip=' + (pr ? Math.round(pr.width) + 'x' + Math.round(pr.height) + '@' + Math.round(pr.left) : 'none') + ' pipEn=' + Boolean(document.pictureInPictureEnabled));
           }}, {final_ms});
         }})();
         "#,
@@ -488,6 +496,9 @@ fn main() -> wry::Result<()> {
                 Ok(IpcMessage::OpenExternal { url }) => {
                     open_url_in_system_browser(&url);
                 }
+                Ok(IpcMessage::PipState { active }) => {
+                    let _ = ipc_proxy.send_event(UserEvent::PipState(active));
+                }
                 Ok(IpcMessage::RestoreWindow) => {
                     let _ = ipc_proxy.send_event(UserEvent::RestoreWindow);
                 }
@@ -506,8 +517,27 @@ fn main() -> wry::Result<()> {
         blocker::attach_macos_webkit_features(&wk, adblock_enabled);
     }
 
+    let mut in_pip = false;
+
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
+
+        let restore_window = |win: &tao::window::Window| {
+            if win.is_minimized() {
+                win.set_minimized(false);
+            }
+            win.set_focus();
+            #[cfg(target_os = "macos")]
+            {
+                use objc2_app_kit::NSApplication;
+                use objc2_foundation::MainThreadMarker;
+                if let Some(mtm) = MainThreadMarker::new() {
+                    let app = NSApplication::sharedApplication(mtm);
+                    #[allow(deprecated)]
+                    app.activateIgnoringOtherApps(true);
+                }
+            }
+        };
 
         match event {
             Event::WindowEvent {
@@ -517,24 +547,23 @@ fn main() -> wry::Result<()> {
             | Event::UserEvent(UserEvent::ExitTest) => {
                 *control_flow = ControlFlow::Exit;
             }
+            Event::Reopen { .. } => {
+                restore_window(&window);
+            }
+            Event::Resumed => {
+                if in_pip && window.is_minimized() {
+                    restore_window(&window);
+                }
+            }
+            Event::UserEvent(UserEvent::PipState(active)) => {
+                in_pip = active;
+            }
             Event::UserEvent(UserEvent::Navigate(url)) => {
                 let _ = webview.load_url(&url);
             }
             Event::UserEvent(UserEvent::RestoreWindow) => {
-                if window.is_minimized() {
-                    window.set_minimized(false);
-                }
-                window.set_focus();
-                #[cfg(target_os = "macos")]
-                {
-                    use objc2_app_kit::NSApplication;
-                    use objc2_foundation::MainThreadMarker;
-                    if let Some(mtm) = MainThreadMarker::new() {
-                        let app = NSApplication::sharedApplication(mtm);
-                        #[allow(deprecated)]
-                        app.activateIgnoringOtherApps(true);
-                    }
-                }
+                in_pip = false;
+                restore_window(&window);
             }
             Event::UserEvent(UserEvent::SponsorSegments { video_id, segments }) => {
                 if let (Ok(vid_json), Ok(seg_json)) = (

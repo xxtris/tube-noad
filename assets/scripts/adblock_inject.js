@@ -830,6 +830,14 @@
     return false;
   }
 
+  function notifyPipState(active) {
+    if (window.ipc && typeof window.ipc.postMessage === 'function') {
+      try {
+        window.ipc.postMessage(JSON.stringify({ type: 'pip_state', active: Boolean(active) }));
+      } catch (_) {}
+    }
+  }
+
   function notifyRestoreWindow() {
     if (window.ipc && typeof window.ipc.postMessage === 'function') {
       try {
@@ -842,8 +850,17 @@
     if (!video || pipBoundVideos.has(video)) return;
     pipBoundVideos.add(video);
 
+    video.addEventListener('enterpictureinpicture', () => {
+      notifyPipState(true);
+    });
+
     video.addEventListener('leavepictureinpicture', () => {
-      notifyRestoreWindow();
+      notifyPipState(false);
+      // Clicking Close (X) on PiP pauses the video; clicking Expand/Return keeps it playing.
+      // Only un-minimize the app on Expand, never on Close.
+      setTimeout(() => {
+        if (!video.paused) notifyRestoreWindow();
+      }, 60);
     });
 
     let wasWebkitPip = false;
@@ -851,9 +868,13 @@
       const mode = video.webkitPresentationMode;
       if (mode === 'picture-in-picture') {
         wasWebkitPip = true;
+        notifyPipState(true);
       } else if (wasWebkitPip) {
         wasWebkitPip = false;
-        notifyRestoreWindow();
+        notifyPipState(false);
+        setTimeout(() => {
+          if (!video.paused) notifyRestoreWindow();
+        }, 60);
       }
     });
   }
@@ -913,6 +934,7 @@
       rightControls.querySelector('.ytp-size-button') ||
       rightControls.querySelector('.ytp-fullscreen-button') ||
       null;
+    const targetParent = (insertBeforeEl && insertBeforeEl.parentNode) || rightControls;
 
     // Loop button
     let loopBtn = document.getElementById('__yt_mac_loop_btn__');
@@ -933,7 +955,7 @@
         loopBtn.classList.toggle('ytp-btn-active', v.loop);
         loopBtn.setAttribute('aria-pressed', String(v.loop));
       });
-      rightControls.insertBefore(loopBtn, insertBeforeEl);
+      targetParent.insertBefore(loopBtn, insertBeforeEl);
     }
     const isLive = Boolean(document.querySelector('#movie_player .ytp-live'));
     loopBtn.style.display = isLive ? 'none' : '';
@@ -972,7 +994,7 @@
             try { v.webkitSetPresentationMode('picture-in-picture'); } catch (_) {}
           }
         });
-        rightControls.insertBefore(pipBtn, insertBeforeEl);
+        targetParent.insertBefore(pipBtn, insertBeforeEl);
       }
       const inPip = isVideoInPip(video);
       pipBtn.classList.toggle('ytp-btn-active', inPip);
