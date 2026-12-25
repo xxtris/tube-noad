@@ -1,6 +1,8 @@
 (function () {
   'use strict';
 
+  if (!/(^|\.)youtube\.com$/.test(window.location.hostname)) return;
+
   if (window.__YT_MAC_SPONSORBLOCK_LOADED__) return;
   window.__YT_MAC_SPONSORBLOCK_LOADED__ = true;
 

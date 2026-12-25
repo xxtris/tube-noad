@@ -270,15 +270,14 @@ fn main() -> wry::Result<()> {
         .with_autoplay(true)
         .with_devtools(cfg!(debug_assertions))
         .with_new_window_req_handler(move |url| {
-            let is_youtube_family = url.contains("youtube.com")
+            let is_in_app_url = url.contains("youtube.com")
                 || url.contains("youtubekids.com")
-                || url.contains("youtu.be");
-            if is_youtube_family {
+                || url.contains("youtu.be")
+                || url.starts_with("https://accounts.google.com")
+                || url.starts_with("https://myaccount.google.com");
+            if is_in_app_url {
                 let _ = nav_proxy.send_event(UserEvent::Navigate(url));
                 return false;
-            }
-            if url.starts_with("https://accounts.google.com") {
-                return true;
             }
             // Open external links (e.g. from video descriptions) in default system browser
             if url.starts_with("http://") || url.starts_with("https://") {

@@ -1,6 +1,9 @@
 (function () {
   'use strict';
 
+  // Never touch non-YouTube origins (critical so accounts.google.com login/BotGuard stays 100% pristine)
+  if (!/(^|\.)youtube\.com$|(^|\.)youtubekids\.com$/.test(window.location.hostname)) return;
+
   if (window.__YT_MAC_ADBLOCK_LOADED__) return;
   window.__YT_MAC_ADBLOCK_LOADED__ = true;
 

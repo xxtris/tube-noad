@@ -1,6 +1,8 @@
 (function () {
   'use strict';
 
+  if (window.location.hostname !== 'www.youtube.com') return;
+
   if (window.__YT_MAC_HYBRID_LOADED__) return;
   window.__YT_MAC_HYBRID_LOADED__ = true;
 
