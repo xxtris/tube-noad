@@ -553,8 +553,9 @@
       style.textContent = `
         #__yt_mac_nav_bar__.floating {
           position: fixed;
-          bottom: 18px;
-          left: 18px;
+          top: 10px;
+          left: 50%;
+          transform: translateX(-50%);
           z-index: 2147483001;
           display: inline-flex;
           align-items: center;
@@ -563,7 +564,7 @@
           backdrop-filter: blur(10px);
           border: 1px solid rgba(255, 255, 255, 0.14);
           border-radius: 999px;
-          padding: 4px 6px;
+          padding: 3px 6px;
           box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
         }
         :fullscreen #__yt_mac_nav_bar__,
@@ -700,8 +701,10 @@
 
     updateNavButtonStates();
 
-    // On main YouTube desktop, place YouTube logo right between Back (←) and Forward (→)
+    // 1. Main YouTube desktop: [←] [YouTube Logo] [→] inside top masthead
     const mastheadStart = document.querySelector('ytd-masthead #start');
+    const ytMusicLeft = document.querySelector('ytmusic-nav-bar .left-content');
+
     if (mastheadStart && window.location.hostname === 'www.youtube.com') {
       const logo = mastheadStart.querySelector('ytd-topbar-logo-renderer, #logo');
       if (logo) {
@@ -710,8 +713,30 @@
       } else {
         mastheadStart.append(backBtn, fwdBtn);
       }
-    } else {
-      // On YouTube Music / YouTube Kids, center Home icon between Back & Forward
+    } else if (ytMusicLeft && window.location.hostname === 'music.youtube.com') {
+      // 2. YouTube Music: mount inline in top nav bar so bottom player controls are never covered
+      const homeBtn = document.createElement('button');
+      homeBtn.className = '__yt_mac_nav_btn__';
+      homeBtn.style.color = '#f1f1f1';
+      homeBtn.title = 'YouTube Home';
+      homeBtn.appendChild(makeNavSvg('M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z'));
+      homeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        window.location.href = 'https://www.youtube.com';
+      });
+      backBtn.style.color = '#f1f1f1';
+      fwdBtn.style.color = '#f1f1f1';
+
+      const logoLink = ytMusicLeft.querySelector('a.yt-simple-endpoint, a');
+      if (logoLink) {
+        ytMusicLeft.insertBefore(backBtn, logoLink);
+        ytMusicLeft.insertBefore(fwdBtn, logoLink.nextSibling);
+        ytMusicLeft.insertBefore(homeBtn, fwdBtn.nextSibling);
+      } else {
+        ytMusicLeft.append(backBtn, homeBtn, fwdBtn);
+      }
+    } else if (window.location.hostname !== 'www.youtube.com' && window.location.hostname !== 'music.youtube.com') {
+      // 3. YouTube Kids / other sites: top-center floating pill (never overlaps bottom player controls)
       const bar = document.createElement('div');
       bar.id = '__yt_mac_nav_bar__';
       bar.classList.add('floating');
