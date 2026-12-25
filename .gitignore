@@ -1,0 +1,9 @@
+# Rust build artifacts
+/target/
+
+# Packaged macOS .app bundles
+/dist/
+
+# macOS metadata
+.DS_Store
+*.swp

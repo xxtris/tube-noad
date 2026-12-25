@@ -1,0 +1,286 @@
+mod blocker;
+mod config;
+mod menu;
+mod sponsorblock;
+
+use config::AppConfig;
+use muda::MenuEvent;
+use serde::Deserialize;
+use sponsorblock::{SponsorBlockClient, SponsorSegment};
+use std::sync::{Arc, Mutex};
+use tao::dpi::LogicalSize;
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::window::WindowBuilder;
+use wry::WebViewBuilder;
+
+#[cfg(target_os = "macos")]
+use wry::WebViewExtMacOS;
+
+#[cfg(target_os = "macos")]
+const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
+
+#[cfg(target_os = "macos")]
+fn set_macos_dock_icon() {
+    use objc2::ClassType;
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::{MainThreadMarker, NSData};
+
+    if let Some(mtm) = MainThreadMarker::new() {
+        let data = NSData::with_bytes(APP_ICON_PNG);
+        if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+            let app = NSApplication::sharedApplication(mtm);
+            unsafe {
+                app.setApplicationIconImage(Some(&image));
+            }
+        }
+    }
+}
+
+const YOUTUBE_URL: &str = "https://www.youtube.com";
+const SAFARI_MAC_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+
+#[derive(Debug)]
+enum UserEvent {
+    Menu(MenuEvent),
+    SponsorSegments {
+        video_id: String,
+        segments: Vec<SponsorSegment>,
+    },
+    ExitTest,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type")]
+enum IpcMessage {
+    #[serde(rename = "sponsorblock_fetch")]
+    SponsorBlockFetch { video_id: String },
+    #[serde(rename = "debug_log")]
+    DebugLog { message: String },
+}
+
+fn build_init_config_script(cfg: &AppConfig) -> String {
+    format!(
+        "window.__YT_MAC_CONFIG__ = {{ adblockEnabled: {}, sponsorblockEnabled: {}, hideShorts: {} }};",
+        cfg.adblock_enabled, cfg.sponsorblock_enabled, cfg.hide_shorts
+    )
+}
+
+fn main() -> wry::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let test_url = args
+        .iter()
+        .position(|a| a == "--test-url")
+        .and_then(|i| args.get(i + 1))
+        .cloned();
+    let initial_url = test_url.clone().unwrap_or_else(|| YOUTUBE_URL.to_string());
+
+    let runtime = tokio::runtime::Runtime::new().expect("Failed to initialize Tokio runtime");
+    let sb_client = SponsorBlockClient::new();
+    let app_config = Arc::new(Mutex::new(AppConfig::load()));
+
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    if test_url.is_some() {
+        let exit_proxy = proxy.clone();
+        runtime.spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(14)).await;
+            let _ = exit_proxy.send_event(UserEvent::ExitTest);
+        });
+    }
+
+    // Forward native macOS menu events into the tao event loop
+    let menu_proxy = proxy.clone();
+    MenuEvent::set_event_handler(Some(move |event| {
+        let _ = menu_proxy.send_event(UserEvent::Menu(event));
+    }));
+
+    let menus = {
+        let cfg = app_config.lock().unwrap();
+        menu::build_menu_bar(&cfg)
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        menus.menu.init_for_nsapp();
+        set_macos_dock_icon();
+    }
+
+    let window = WindowBuilder::new()
+        .with_title("TubeNoad")
+        .with_inner_size(LogicalSize::new(1280.0, 820.0))
+        .build(&event_loop)
+        .expect("Failed to create window");
+
+    let test_probe_script = if test_url.is_some() {
+        r#"
+        (function() {
+          const t0 = performance.now();
+          let loggedPlay = false;
+          let loggedInterrupt = false;
+          let loggedAd = false;
+          function log(msg) {
+            if (window.ipc) window.ipc.postMessage(JSON.stringify({ type: 'debug_log', message: `[+${Math.round(performance.now() - t0)}ms] ${msg}` }));
+          }
+          setInterval(() => {
+            const v = document.querySelector('video.html5-main-video');
+            const p = document.querySelector('#movie_player');
+            const bodyText = document.body ? document.body.innerText : '';
+            if (!loggedInterrupt && (bodyText.includes('Experiencing interruptions') || bodyText.includes('gặp gián đoạn'))) {
+              loggedInterrupt = true;
+              const sb = document.querySelector('snackbar-view-model, .snackbarViewModelEngagementBarWrapper, tp-yt-paper-toast');
+              log('INTERRUPTION_DETECTED tag=' + (sb ? sb.tagName + '.' + sb.className : 'unknown'));
+            }
+            if (!loggedAd && p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))) {
+              loggedAd = true;
+              log('AD_SHOWING classes=' + p.className);
+            }
+            if (!loggedPlay && v && v.currentTime > 0.5 && !(p && p.classList.contains('ad-showing'))) {
+              loggedPlay = true;
+              log('VIDEO_PLAYING currentTime=' + v.currentTime.toFixed(2) + ' duration=' + (v.duration || 0).toFixed(1) + ' muted=' + v.muted);
+            }
+          }, 200);
+          setTimeout(() => {
+            const v = document.querySelector('video.html5-main-video');
+            const p = document.querySelector('#movie_player');
+            log('FINAL_STATE playing=' + loggedPlay + ' ad=' + loggedAd + ' interrupt=' + loggedInterrupt + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' readyState=' + (v ? v.readyState : -1) + ' playerClass=' + (p ? p.className : 'none'));
+          }, 12500);
+        })();
+        "#
+    } else {
+        ""
+    };
+
+    let init_script = {
+        let cfg = app_config.lock().unwrap();
+        format!(
+            "{}\n{}\n{}\n{}",
+            build_init_config_script(&cfg),
+            blocker::ADBLOCK_SCRIPT,
+            blocker::SPONSORBLOCK_SCRIPT,
+            test_probe_script
+        )
+    };
+
+    let ipc_proxy = proxy.clone();
+    let ipc_rt = runtime.handle().clone();
+    let ipc_sb = sb_client.clone();
+    let ipc_cfg = Arc::clone(&app_config);
+
+    let webview = WebViewBuilder::new()
+        .with_url(&initial_url)
+        .with_user_agent(SAFARI_MAC_USER_AGENT)
+        .with_initialization_script(&init_script)
+        .with_autoplay(true)
+        .with_devtools(cfg!(debug_assertions))
+        .with_ipc_handler(move |req| {
+            let body = req.body();
+            match serde_json::from_str::<IpcMessage>(body) {
+                Ok(IpcMessage::SponsorBlockFetch { video_id }) => {
+                    let (enabled, categories) = {
+                        let cfg = ipc_cfg.lock().unwrap();
+                        (cfg.sponsorblock_enabled, cfg.sponsorblock_categories.clone())
+                    };
+                    if !enabled {
+                        return;
+                    }
+                    let client = ipc_sb.clone();
+                    let ev_proxy = ipc_proxy.clone();
+                    ipc_rt.spawn(async move {
+                        let segments = client.fetch_segments(&video_id, &categories).await;
+                        let _ = ev_proxy.send_event(UserEvent::SponsorSegments { video_id, segments });
+                    });
+                }
+                Ok(IpcMessage::DebugLog { message }) => {
+                    println!("{}", message);
+                }
+                Err(_) => {}
+            }
+        })
+        .build(&window)?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let adblock_enabled = app_config.lock().unwrap().adblock_enabled;
+        let wk = webview.webview();
+        blocker::attach_macos_webkit_features(&wk, adblock_enabled);
+    }
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            }
+            | Event::UserEvent(UserEvent::ExitTest) => {
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(UserEvent::SponsorSegments { video_id, segments }) => {
+                if let (Ok(vid_json), Ok(seg_json)) = (
+                    serde_json::to_string(&video_id),
+                    serde_json::to_string(&segments),
+                ) {
+                    let js = format!(
+                        "if (window.__YT_MAC_SET_SEGMENTS__) {{ window.__YT_MAC_SET_SEGMENTS__({}, {}); }}",
+                        vid_json, seg_json
+                    );
+                    let _ = webview.evaluate_script(&js);
+                }
+            }
+            Event::UserEvent(UserEvent::Menu(menu_event)) => {
+                let id = menu_event.id();
+                if id == menus.go_home.id() {
+                    let _ = webview.load_url(YOUTUBE_URL);
+                } else if id == menus.go_back.id() {
+                    let _ = webview.evaluate_script("window.history.back();");
+                } else if id == menus.go_forward.id() {
+                    let _ = webview.evaluate_script("window.history.forward();");
+                } else if id == menus.reload.id() {
+                    let _ = webview.evaluate_script("window.location.reload();");
+                } else if id == menus.toggle_adblock.id() {
+                    let enabled = menus.toggle_adblock.is_checked();
+                    {
+                        let mut cfg = app_config.lock().unwrap();
+                        cfg.adblock_enabled = enabled;
+                        let _ = cfg.save();
+                    }
+                    #[cfg(target_os = "macos")]
+                    {
+                        let wk = webview.webview();
+                        blocker::attach_macos_webkit_features(&wk, enabled);
+                    }
+                    let _ = webview.evaluate_script(&format!(
+                        "window.__YT_MAC_UPDATE_CONFIG__ && window.__YT_MAC_UPDATE_CONFIG__({{ adblockEnabled: {} }});",
+                        enabled
+                    ));
+                } else if id == menus.toggle_sponsorblock.id() {
+                    let enabled = menus.toggle_sponsorblock.is_checked();
+                    {
+                        let mut cfg = app_config.lock().unwrap();
+                        cfg.sponsorblock_enabled = enabled;
+                        let _ = cfg.save();
+                    }
+                    let _ = webview.evaluate_script(&format!(
+                        "window.__YT_MAC_UPDATE_CONFIG__ && window.__YT_MAC_UPDATE_CONFIG__({{ sponsorblockEnabled: {} }});",
+                        enabled
+                    ));
+                } else if id == menus.toggle_hide_shorts.id() {
+                    let enabled = menus.toggle_hide_shorts.is_checked();
+                    {
+                        let mut cfg = app_config.lock().unwrap();
+                        cfg.hide_shorts = enabled;
+                        let _ = cfg.save();
+                    }
+                    let _ = webview.evaluate_script(&format!(
+                        "window.__YT_MAC_UPDATE_CONFIG__ && window.__YT_MAC_UPDATE_CONFIG__({{ hideShorts: {} }});",
+                        enabled
+                    ));
+                }
+            }
+            _ => {}
+        }
+    });
+}

@@ -1,0 +1,77 @@
+# TubeNoad
+
+**TubeNoad** là ứng dụng desktop macOS viết bằng **Rust** (dùng `WKWebView` qua `tao` + `wry` + `objc2-web-kit`) giúp xem YouTube không quảng cáo nhưng vẫn giữ nguyên **100% giao diện (UI) và tính năng gốc của YouTube** (đăng nhập Google, đề xuất, bình luận, Shorts, Live Chat, 4K/HDR, Picture-in-Picture, điều khiển phím Media).
+
+## Kiến trúc & Cơ chế hoạt động
+
+1. **Tầng WebKit Native (`src/blocker.rs` + `assets/content_rules.json`):**
+   * Nạp `WKContentRuleList` trực tiếp vào `WKUserContentController` để ẩn banner, thẻ tài trợ và bật chế độ Fullscreen gốc.
+   * Không chặn cứng tên miền mạng ở tầng WebKit để tránh kích hoạt bẫy `onerror` Anti-Adblock của YouTube.
+2. **Tầng Lọc JSON & Chống Anti-Adblock (`assets/scripts/adblock_inject.js`):**
+   * Tiêm ở thời điểm `AtDocumentStart` (chạy trước JavaScript của YouTube).
+   * Dùng kỹ thuật `delete` đệ quy (tương tự `json-prune` của uBlock Origin) xóa các trường `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams` trên `ytInitialPlayerResponse`, `JSON.parse`, `Response.prototype.json`, `Response.prototype.text`.
+   * Ngụy trang `Function.prototype.toString` (`maskAsNative`) để vượt qua kiểm tra `[native code]` của YouTube.
+   * Cơ chế dự phòng (fallback): tự động tắt tiếng, tua nhanh, gửi chuỗi sự kiện click thật lên nút **Skip Ad**, khôi phục âm thanh sau quảng cáo và ẩn khung `snackbar-view-model` nếu xuất hiện.
+   * Ẩn thẻ Sponsored ngoài trang chủ/tìm kiếm cùng khung cha (`:has()`) để không để lại ô trống.
+3. **Tầng SponsorBlock (`src/sponsorblock.rs` + `assets/scripts/sponsorblock.js`):**
+   * Backend Rust gọi API `sponsor.ajay.app` bằng SHA-256 hash prefix (bảo vệ quyền riêng tư), cache trong bộ nhớ và gửi mốc thời gian qua IPC để tự động tua qua đoạn nhà tài trợ, tự quảng cáo, intro, outro.
+4. **Trải nghiệm macOS bản địa (`src/menu.rs`, `src/config.rs`, `src/main.rs`):**
+   * Thanh menu macOS đầy đủ (TubeNoad, Edit `Cmd+C/V/A`, Navigate `Cmd+R`/`Cmd+[`/`Cmd+]`, AdBlock toggles, Window).
+   * Logo riêng hiển thị ngay trên macOS Dock (`assets/icon.png`) và đóng gói `.app` (`assets/icon.icns`).
+   * Lưu cấu hình người dùng tại `~/Library/Application Support/tubenoad/config.json`.
+
+## Cấu trúc thư mục
+
+```text
+TubeNoad/
+├── Cargo.toml
+├── README.md
+├── docs/
+│   └── TROUBLESHOOTING.md         # Tổng hợp các lỗi đã gặp & cách xử lý
+├── assets/
+│   ├── icon.png                   # Icon trong suốt 1024x1024 (Dock runtime)
+│   ├── icon.icns                  # Bộ icon Retina macOS (.app bundle)
+│   ├── content_rules.json         # Quy tắc CSS WKContentRuleList
+│   └── scripts/
+│       ├── adblock_inject.js      # Lọc JSON, chống Anti-Adblock & fallback skip
+│       └── sponsorblock.js        # Giao tiếp IPC & tua quảng cáo tài trợ
+└── src/
+    ├── main.rs                    # Event loop, WebView, Dock icon, IPC, --test-url
+    ├── blocker.rs                 # Nạp WKContentRuleList qua objc2-web-kit
+    ├── sponsorblock.rs            # Client API SponsorBlock (reqwest + tokio)
+    ├── menu.rs                    # Thanh menu macOS (muda)
+    └── config.rs                  # Đọc/ghi cấu hình JSON
+```
+
+## Hướng dẫn cài đặt, chạy & kiểm thử
+
+### Yêu cầu
+* macOS (Apple Silicon hoặc Intel)
+* Rust toolchain (`brew install rust` hoặc `rustup`)
+
+### Chạy ứng dụng
+```bash
+cargo run --release
+```
+
+### Chạy Unit Test
+```bash
+cargo test
+```
+
+### Chạy Test đo thực tế trên một video YouTube (`--test-url`)
+Chế độ này tự động mở video, đo thời điểm bắt đầu phát, kiểm tra xem có bị `ad-showing` hay thông báo `"Experiencing interruptions?"` không rồi tự thoát sau 14 giây:
+```bash
+cargo build
+./target/debug/tubenoad --test-url 'https://www.youtube.com/watch?v=Ct6BUPvE2sM'
+```
+
+### Đóng gói thành `TubeNoad.app` cho macOS
+```bash
+cargo install cargo-bundle
+cargo bundle --release
+# File đóng gói nằm tại: target/release/bundle/osx/TubeNoad.app
+```
+
+## Tài liệu xử lý sự cố & kinh nghiệm kỹ thuật
+Xem chi tiết toàn bộ các vấn đề thực tế đã gặp (quảng cáo Sponsored SPA, cảnh báo *"Experiencing interruptions?"*, phạt delay 3–5 giây, tách nền icon macOS...) và cách khắc phục tại [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
