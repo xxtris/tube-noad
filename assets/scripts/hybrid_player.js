@@ -77,12 +77,17 @@
     const existing = document.getElementById('__yt_mac_hybrid_root__');
     if (existing) existing.remove();
     activeStream = null;
+    handoffInProgress = false;
   }
 
-  // Seamless handoff to native YouTube player at the exact currentTime (zero reload, zero jump)
+  // Seamless phase-locked handoff with 180ms equal-power audio crossfade (zero audio break/pop)
+  let handoffInProgress = false;
+
   function handoffToNative(reason, isErrorFallback) {
+    if (handoffInProgress && !isErrorFallback) return;
+    handoffInProgress = true;
+
     const hybridVideo = document.getElementById('__yt_mac_hybrid_video__');
-    const resumeAt = hybridVideo && isFinite(hybridVideo.currentTime) ? hybridVideo.currentTime : 0;
     const targetRate = hybridVideo ? hybridVideo.playbackRate : 1;
     const targetVol = hybridVideo ? hybridVideo.volume : savedVolume;
     const targetMuted = hybridVideo ? hybridVideo.muted : savedMuted;
@@ -94,7 +99,8 @@
     const nativeVideo = document.querySelector('#movie_player video.html5-main-video');
     const root = document.getElementById('__yt_mac_hybrid_root__');
 
-    const finishSwap = () => {
+    const immediateFinish = () => {
+      handoffInProgress = false;
       if (nativeVideo) {
         try {
           nativeVideo.volume = targetVol;
@@ -104,38 +110,8 @@
           else nativeVideo.play().catch(() => {});
         } catch (_) {}
       }
-      if (root) {
-        root.style.opacity = '0';
-        setTimeout(() => destroyHybridOverlay(), 120);
-      } else {
-        destroyHybridOverlay();
-      }
+      destroyHybridOverlay();
     };
-
-    if (nativeVideo && resumeAt > 0.3) {
-      let swapped = false;
-      const doSwapOnce = () => {
-        if (swapped) return;
-        swapped = true;
-        finishSwap();
-      };
-      const seekAndSwap = () => {
-        try {
-          nativeVideo.currentTime = resumeAt;
-          nativeVideo.addEventListener('seeked', doSwapOnce, { once: true });
-          setTimeout(doSwapOnce, 320);
-        } catch (_) {
-          doSwapOnce();
-        }
-      };
-      if (nativeVideo.readyState >= 1) seekAndSwap();
-      else {
-        nativeVideo.addEventListener('loadedmetadata', seekAndSwap, { once: true });
-        setTimeout(doSwapOnce, 450);
-      }
-    } else {
-      finishSwap();
-    }
 
     if (isErrorFallback && reason && window.ipc) {
       try {
@@ -149,6 +125,96 @@
           })
         );
       } catch (_) {}
+    }
+
+    // For error fallbacks, paused videos, or missing elements: quick seek + swap
+    if (isErrorFallback || wasPaused || !hybridVideo || !nativeVideo || !root) {
+      const resumeAt = hybridVideo && isFinite(hybridVideo.currentTime) ? hybridVideo.currentTime : 0;
+      if (nativeVideo && resumeAt > 0.3) {
+        try {
+          nativeVideo.currentTime = resumeAt;
+        } catch (_) {}
+      }
+      immediateFinish();
+      return;
+    }
+
+    // Phase-locked crossfade handoff while hybridVideo continues playing uninterrupted
+    const startCrossfade = () => {
+      const durationMs = 180;
+      const t0 = performance.now();
+      nativeVideo.playbackRate = targetRate;
+      nativeVideo.muted = targetMuted;
+      nativeVideo.volume = 0;
+
+      const step = (now) => {
+        const p = Math.min(1, (now - t0) / durationMs);
+        // Equal-power cos/sin curve keeps perceived loudness completely flat during transition
+        const fadeOut = Math.cos(p * Math.PI * 0.5);
+        const fadeIn = Math.sin(p * Math.PI * 0.5);
+        try {
+          hybridVideo.volume = Math.max(0, Math.min(1, targetVol * fadeOut));
+          nativeVideo.volume = Math.max(0, Math.min(1, targetVol * fadeIn));
+          root.style.opacity = String(1 - p);
+        } catch (_) {}
+
+        if (p < 1) {
+          requestAnimationFrame(step);
+        } else {
+          handoffInProgress = false;
+          try {
+            nativeVideo.volume = targetVol;
+            nativeVideo.muted = targetMuted;
+          } catch (_) {}
+          destroyHybridOverlay();
+        }
+      };
+      requestAnimationFrame(step);
+    };
+
+    try {
+      // Pre-warm CoreAudio/WebView audio pipeline at volume 0 before crossfading
+      nativeVideo.volume = 0;
+      nativeVideo.muted = targetMuted;
+      nativeVideo.playbackRate = targetRate;
+
+      // Aim slightly ahead to absorb seek decode latency, then phase-lock before crossfading
+      const seekTarget = hybridVideo.currentTime + 0.18;
+      nativeVideo.currentTime = seekTarget;
+      nativeVideo.play().catch(() => {});
+
+      let checks = 0;
+      const lockTimer = setInterval(() => {
+        checks++;
+        if (!document.getElementById('__yt_mac_hybrid_video__')) {
+          clearInterval(lockTimer);
+          handoffInProgress = false;
+          return;
+        }
+        const diff = nativeVideo.currentTime - hybridVideo.currentTime;
+        // Gently nudge native playbackRate to lock phase within 45ms without a second seek
+        if (nativeVideo.readyState >= 3 && !nativeVideo.paused) {
+          if (Math.abs(diff) <= 0.045 || checks >= 24) {
+            clearInterval(lockTimer);
+            nativeVideo.playbackRate = targetRate;
+            startCrossfade();
+            return;
+          }
+          if (diff > 0.045 && diff < 0.8) {
+            nativeVideo.playbackRate = Math.max(0.85, targetRate - 0.12);
+          } else if (diff < -0.045 && diff > -0.8) {
+            nativeVideo.playbackRate = Math.min(1.15, targetRate + 0.12);
+          } else if (checks === 6) {
+            nativeVideo.currentTime = hybridVideo.currentTime + 0.08;
+          }
+        }
+        if (checks >= 35) {
+          clearInterval(lockTimer);
+          immediateFinish();
+        }
+      }, 40);
+    } catch (_) {
+      immediateFinish();
     }
   }
 
@@ -732,7 +798,7 @@
 
     // Check if YouTube's native player has finished its background warmup -> hand off seamlessly!
     function checkSeamlessNativeHandoff() {
-      if (destroyed) return;
+      if (destroyed || handoffInProgress) return;
       if (video.currentTime < 3.0) return;
 
       const nativePlayer = document.getElementById('movie_player');
@@ -744,14 +810,26 @@
         nativePlayer.classList.contains('ad-interrupting');
       if (adActive) return;
 
-      // Native stream is buffered & past any 5-10s startup penalty -> hand off smoothly at exact currentTime
+      // Ensure native player has HAVE_ENOUGH_DATA AND buffered past our current playback position
       if (
-        nativeVideo.readyState >= 3 &&
+        nativeVideo.readyState >= 4 &&
         isFinite(nativeVideo.duration) &&
         nativeVideo.duration > 0 &&
-        nativeVideo.currentTime > 0.2
+        nativeVideo.currentTime > 0.3
       ) {
-        handoffToNative('seamless_handoff', false);
+        let coversCurrent = false;
+        for (let i = 0; i < nativeVideo.buffered.length; i++) {
+          if (
+            nativeVideo.buffered.start(i) <= video.currentTime &&
+            nativeVideo.buffered.end(i) >= video.currentTime + 2.5
+          ) {
+            coversCurrent = true;
+            break;
+          }
+        }
+        if (coversCurrent || video.currentTime > 15.0) {
+          handoffToNative('seamless_handoff', false);
+        }
       }
     }
 
