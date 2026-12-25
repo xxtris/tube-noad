@@ -89,19 +89,39 @@ impl InnerTubeClient {
             guard.get(id)?.upstream_url.clone()
         };
 
-        let mut req = self
-            .http
-            .get(&upstream_url)
-            .header("User-Agent", IOS_USER_AGENT);
-        if let Some(r) = range {
-            req = req.header("Range", r);
+        // Retry up to 3 times to survive transient googlevideo HTTP/2 resets or timeouts
+        for attempt in 0..3 {
+            let mut req = self
+                .http
+                .get(&upstream_url)
+                .header("User-Agent", IOS_USER_AGENT);
+            if let Some(r) = range {
+                req = req.header("Range", r);
+            }
+
+            if let Ok(resp) = req.send().await {
+                let status = resp.status().as_u16();
+                if status == 200 || status == 206 {
+                    if let Ok(bytes) = resp.bytes().await {
+                        return Some(ProxiedSegment {
+                            status,
+                            body: bytes.to_vec(),
+                        });
+                    }
+                } else if status == 403 || status == 416 {
+                    return Some(ProxiedSegment {
+                        status,
+                        body: Vec::new(),
+                    });
+                }
+            }
+
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(250 * (attempt as u64 + 1))).await;
+            }
         }
 
-        let resp = req.send().await.ok()?;
-        let status = resp.status().as_u16();
-        let body = resp.bytes().await.ok()?.to_vec();
-
-        Some(ProxiedSegment { status, body })
+        None
     }
 
     pub async fn fetch_stream(&self, video_id: &str) -> Option<HybridStreamInfo> {

@@ -61,11 +61,23 @@
   }
 
   function fallbackToNative(reason) {
+    const hybridVideo = document.getElementById('__yt_mac_hybrid_video__');
+    const resumeAt = hybridVideo && isFinite(hybridVideo.currentTime) ? hybridVideo.currentTime : 0;
+
     destroyHybridOverlay();
     nativeSuppressed = false;
     const nativeVideo = document.querySelector('#movie_player video.html5-main-video');
     if (nativeVideo) {
       nativeVideo.muted = false;
+      if (resumeAt > 1) {
+        const applyResume = () => {
+          try {
+            nativeVideo.currentTime = resumeAt;
+          } catch (_) {}
+        };
+        if (nativeVideo.readyState >= 1) applyResume();
+        else nativeVideo.addEventListener('loadedmetadata', applyResume, { once: true });
+      }
       nativeVideo.play().catch(() => {});
     }
     if (reason && window.ipc) {
@@ -227,7 +239,7 @@
       #__yt_mac_hybrid_root__ {
         position: absolute;
         inset: 0;
-        z-index: 60;
+        z-index: 2147483000 !important;
         background: #000;
         display: flex;
         align-items: center;
@@ -235,6 +247,11 @@
         overflow: hidden;
         user-select: none;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      #movie_player:has(#__yt_mac_hybrid_root__) > :not(#__yt_mac_hybrid_root__) {
+        visibility: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
       }
       #__yt_mac_hybrid_root__ video {
         width: 100%;
@@ -500,7 +517,19 @@
     const aLoaded = new Set();
     let vPumping = false;
     let aPumping = false;
+    let vFailures = 0;
+    let aFailures = 0;
     let currentVideoTrack = selectedTrack;
+
+    function evictOldBuffer(sb, curSec) {
+      try {
+        if (!sb || sb.updating || curSec < 45) return;
+        const removeEnd = curSec - 30;
+        if (sb.buffered.length > 0 && sb.buffered.start(0) < removeEnd - 5) {
+          sb.remove(0, removeEnd);
+        }
+      } catch (_) {}
+    }
 
     activeDestroyFn = () => {
       destroyed = true;
@@ -581,14 +610,21 @@
       else aPumping = true;
 
       try {
+        evictOldBuffer(sb, cur);
         const seg = segs[targetIdx];
         const data = await fetchRange(track.url, seg.byteStart, seg.byteEnd, abortCtrl.signal);
         if (destroyed || ms.readyState !== 'open') return;
         await appendToBuffer(sb, data);
         loaded.add(targetIdx);
+        if (isVideo) vFailures = 0;
+        else aFailures = 0;
       } catch (err) {
         if (!destroyed && err && err.name !== 'AbortError') {
-          fallbackToNative(`mse_pump_${kind}_${err.message || err}`);
+          const fails = isVideo ? ++vFailures : ++aFailures;
+          // Only fall back after 3 consecutive segment failures (prevents spurious mid-video reloads)
+          if (fails >= 3) {
+            fallbackToNative(`mse_pump_${kind}_${err.message || err}`);
+          }
         }
       } finally {
         if (isVideo) vPumping = false;
