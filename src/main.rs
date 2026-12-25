@@ -116,6 +116,7 @@ fn main() -> wry::Result<()> {
         .and_then(|i| args.get(i + 1))
         .cloned();
     let test_spa = args.iter().any(|a| a == "--test-spa");
+    let test_login = args.iter().any(|a| a == "--test-login");
     let initial_url = test_url.clone().unwrap_or_else(|| YOUTUBE_URL.to_string());
 
     let runtime = tokio::runtime::Runtime::new().expect("Failed to initialize Tokio runtime");
@@ -168,7 +169,23 @@ fn main() -> wry::Result<()> {
     }
 
     let test_probe_script = if test_url.is_some() {
-        let spa_click_js = if test_spa {
+        let spa_click_js = if test_login {
+            r#"
+            if (window === window.top) {
+              setTimeout(() => {
+                log('TOP_PAGE url=' + location.href + ' title=' + JSON.stringify(document.title) + ' text=' + JSON.stringify((document.body ? document.body.innerText : '').slice(0, 220)));
+                if (location.hostname === 'www.youtube.com') {
+                  const btn = document.querySelector('a[href*="ServiceLogin"], ytd-masthead a[href*="accounts.google.com"]');
+                  log('SIGNIN_BTN found=' + Boolean(btn) + ' href=' + (btn ? btn.href : 'none'));
+                  if (btn) btn.click();
+                }
+              }, 2500);
+              setTimeout(() => {
+                log('AFTER_CLICK url=' + location.href + ' title=' + JSON.stringify(document.title) + ' text=' + JSON.stringify((document.body ? document.body.innerText : '').slice(0, 220)));
+              }, 7500);
+            }
+            "#
+        } else if test_spa {
             r#"
             let clickedResult = false;
             const clickTimer = setInterval(() => {
@@ -270,12 +287,18 @@ fn main() -> wry::Result<()> {
         .with_autoplay(true)
         .with_devtools(cfg!(debug_assertions))
         .with_new_window_req_handler(move |url| {
-            let is_in_app_url = url.contains("youtube.com")
-                || url.contains("youtubekids.com")
-                || url.contains("youtu.be")
-                || url.starts_with("https://accounts.google.com")
-                || url.starts_with("https://myaccount.google.com");
-            if is_in_app_url {
+            // Never hijack the main window for Google/YouTube auth helper frames (e.g. CheckConnection)
+            if url.contains("accounts.youtube.com") || url.contains("accounts.google.com") {
+                return false;
+            }
+            let is_youtube_app = url.starts_with("https://music.youtube.com")
+                || url.starts_with("https://www.youtubekids.com")
+                || url.starts_with("https://youtubekids.com")
+                || url.starts_with("https://studio.youtube.com")
+                || url.starts_with("https://www.youtube.com")
+                || url.starts_with("https://m.youtube.com")
+                || url.starts_with("https://youtu.be");
+            if is_youtube_app {
                 let _ = nav_proxy.send_event(UserEvent::Navigate(url));
                 return false;
             }
