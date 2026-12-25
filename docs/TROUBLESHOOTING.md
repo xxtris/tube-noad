@@ -169,4 +169,23 @@ Leaving `/watch` cleared `handedOffVideoId`, so clicking Expand on YouTube's Min
 * Configure `wry::WebContext::new(Some(%APPDATA%\tubenoad\webview2))` on Windows so sign-in sessions persist across `.exe` updates and work from read-only directories.
 * Open external links and logs on Windows with `CREATE_NO_WINDOW` (`0x0800_0000`) and `rundll32 url.dll,FileProtocolHandler` (prevents black console flashes and `&` URL truncation).
 
+---
+
+## Issue 15: "If playback doesn't begin shortly, try restarting your device." (MSE Deadlock)
+
+### Root Cause
+When opening mid-video URLs (`&t=29s`, `&t=349s`) or hitting an `IOS` InnerTube `403` fallback, setting `nativeVideo.currentTime = resumeAt` directly while `nativeVideo.readyState < 2` deadlocked YouTube's internal MSE buffer loader at `readyState = 1` / `buffering-mode` (`pState = 3`) for >8s.
+
+### Verified Solution (`assets/scripts/hybrid_player.js`)
+* Use YouTube's official `nativePlayer.seekTo(sec, true)` and `nativePlayer.playVideo()` during handoff/fallback; if `nativeVideo.readyState < 2`, defer the seek until `loadeddata`.
+* Skip Fast Player when the URL starts at `&t >= 20s` so native `#movie_player` starts cleanly at the requested timestamp without an immediate `403` fallback.
+
+---
+
+## Issue 16: macOS Microphone Permission & Clear Browser Cache
+
+* **Microphone / Voice Search (`scripts/package_app.sh`):** Added `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` to `Info.plist` so macOS displays the Microphone permission prompt and lists TubeNoad under **System Settings → Privacy & Security → Microphone**.
+* **Clear Browser Cache (`src/menu.rs`, `src/main.rs`):** Added **Clear Cache & Cookies** under the **AdBlock** menu calling `webview.clear_all_browsing_data()`, clearing Rust InnerTube/SponsorBlock caches, and reloading YouTube cleanly.
+
+
 

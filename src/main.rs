@@ -596,6 +596,17 @@ fn main() -> wry::Result<()> {
                     ad_tracker.open_in_os();
                 } else if id == menus.clear_ad_log.id() {
                     let _ = ad_tracker.clear();
+                } else if id == menus.clear_browser_cache.id() {
+                    let _ = webview.clear_all_browsing_data();
+                    let it_cache = innertube_client.clone();
+                    let sb_cache = sb_client.clone();
+                    runtime.spawn(async move {
+                        it_cache.clear_cache().await;
+                        sb_cache.clear_cache().await;
+                    });
+                    let _ = webview.evaluate_script(
+                        "try { sessionStorage.clear(); } catch(_) {} setTimeout(() => window.location.reload(), 400);",
+                    );
                 }
             }
             _ => {}

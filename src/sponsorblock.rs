@@ -41,6 +41,10 @@ impl SponsorBlockClient {
         }
     }
 
+    pub async fn clear_cache(&self) {
+        self.cache.write().await.clear();
+    }
+
     /// Fetch skip segments using SponsorBlock's privacy-preserving SHA-256 hash prefix API.
     pub async fn fetch_segments(
         &self,

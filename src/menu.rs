@@ -21,6 +21,7 @@ pub struct AppMenus {
     pub toggle_ad_tracking: CheckMenuItem,
     pub open_ad_log: MenuItem,
     pub clear_ad_log: MenuItem,
+    pub clear_browser_cache: MenuItem,
 }
 
 pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
@@ -128,6 +129,11 @@ pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
     );
     let open_ad_log = MenuItem::new("Mở file log quảng cáo (ad_events.jsonl)", true, None);
     let clear_ad_log = MenuItem::new("Xóa log quảng cáo", true, None);
+    let clear_browser_cache = MenuItem::new(
+        "Xóa cache trình duyệt (Clear Cache & Cookies)",
+        true,
+        None,
+    );
     let _ = features_menu.append_items(&[
         &toggle_adblock,
         &toggle_sponsorblock,
@@ -138,6 +144,8 @@ pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
         &toggle_ad_tracking,
         &open_ad_log,
         &clear_ad_log,
+        &PredefinedMenuItem::separator(),
+        &clear_browser_cache,
     ]);
 
     let _ = menu.append_items(&[&nav_menu, &features_menu]);
@@ -167,5 +175,6 @@ pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
         toggle_ad_tracking,
         open_ad_log,
         clear_ad_log,
+        clear_browser_cache,
     }
 }

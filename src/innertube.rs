@@ -80,6 +80,11 @@ impl InnerTubeClient {
         }
     }
 
+    pub async fn clear_cache(&self) {
+        self.cache.write().await.clear();
+        self.proxy_routes.write().await.clear();
+    }
+
     async fn register_stream_id(&self, upstream_url: String) -> String {
         let id = self.next_route_id.fetch_add(1, Ordering::Relaxed).to_string();
         {

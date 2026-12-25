@@ -169,4 +169,23 @@ Rời khỏi `/watch` làm xóa `handedOffVideoId`, nên khi bấm mở rộng M
 * Đặt `wry::WebContext::new(Some(%APPDATA%\tubenoad\webview2))` trên Windows để giữ phiên đăng nhập khi cập nhật `.exe` và chạy tốt ở mọi thư mục.
 * Mở link ngoài và file log trên Windows với cờ `CREATE_NO_WINDOW` (`0x0800_0000`) và `rundll32 url.dll,FileProtocolHandler` (không nháy cửa sổ đen `cmd` và không cắt URL chứa ký tự `&`).
 
+---
+
+## Vấn đề 15: Lỗi "Nếu phát lại không bắt đầu ngay, hãy thử khởi động lại thiết bị của bạn." (Kẹt MSE)
+
+### Nguyên nhân
+Khi mở video có mốc thời gian giữa chừng (`&t=29s`, `&t=349s`) hoặc Fast Player fallback do lỗi `403`, việc gán trực tiếp `nativeVideo.currentTime = resumeAt` lúc `nativeVideo.readyState < 2` làm kẹt bộ nạp phân đoạn MSE của `#movie_player` ở `readyState = 1` / `buffering-mode` (`pState = 3`) quá 8 giây.
+
+### Cách xử lý (`assets/scripts/hybrid_player.js`)
+* Dùng API `nativePlayer.seekTo(sec, true)` và `nativePlayer.playVideo()` khi fallback/chuyển giao; nếu `nativeVideo.readyState < 2` thì chờ sự kiện `loadeddata` rồi mới seek.
+* Bỏ qua Fast Player khi URL có `&t >= 20s` để player gốc của YouTube phát thẳng tại mốc thời gian yêu cầu.
+
+---
+
+## Vấn đề 16: Quyền Micrô trên macOS & Xóa cache trình duyệt
+
+* **Quyền Micrô (`scripts/package_app.sh`):** Bổ sung `NSMicrophoneUsageDescription` và `NSSpeechRecognitionUsageDescription` vào `Info.plist` để macOS hiện hộp thoại xin quyền và hiển thị TubeNoad trong **System Settings → Privacy & Security → Microphone**.
+* **Xóa cache trình duyệt (`src/menu.rs`, `src/main.rs`):** Thêm mục **Xóa cache trình duyệt (Clear Cache & Cookies)** trong menu **AdBlock** gọi `webview.clear_all_browsing_data()`, xóa cache InnerTube/SponsorBlock phía Rust và tải lại trang.
+
+
 
