@@ -987,8 +987,37 @@
     });
 
     function toggleHostFullscreen() {
-      const fsTarget = document.getElementById('movie_player') || host || root;
-      if (document.fullscreenElement || document.webkitFullscreenElement) {
+      const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      const ytFsBtn = document.querySelector('#movie_player .ytp-fullscreen-button');
+      if (ytFsBtn) {
+        ytFsBtn.click();
+        // Safety fallback if YouTube's internal button did not toggle browser fullscreen
+        setTimeout(() => {
+          const nowFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+          if (nowFs === isFs) {
+            if (isFs) {
+              if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+              else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+            } else {
+              const fsTarget =
+                document.querySelector('ytd-watch-flexy') ||
+                document.getElementById('movie_player') ||
+                host ||
+                root;
+              if (fsTarget.requestFullscreen) fsTarget.requestFullscreen().catch(() => {});
+              else if (fsTarget.webkitRequestFullscreen) fsTarget.webkitRequestFullscreen();
+            }
+          }
+        }, 120);
+        return;
+      }
+
+      const fsTarget =
+        document.querySelector('ytd-watch-flexy') ||
+        document.getElementById('movie_player') ||
+        host ||
+        root;
+      if (isFs) {
         if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
         else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
       } else if (fsTarget.requestFullscreen) {
@@ -1050,7 +1079,15 @@
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         e.stopPropagation();
-        const fsTarget = document.getElementById('movie_player') || root;
+        const ytFsBtn = document.querySelector('#movie_player .ytp-fullscreen-button');
+        if (ytFsBtn) {
+          ytFsBtn.click();
+          return;
+        }
+        const fsTarget =
+          document.querySelector('ytd-watch-flexy') ||
+          document.getElementById('movie_player') ||
+          root;
         if (document.fullscreenElement || document.webkitFullscreenElement) {
           if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
           else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
