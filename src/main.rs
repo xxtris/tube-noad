@@ -58,6 +58,7 @@ const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Appl
 #[derive(Debug)]
 enum UserEvent {
     Menu(MenuEvent),
+    Navigate(String),
     SponsorSegments {
         video_id: String,
         segments: Vec<SponsorSegment>,
@@ -251,6 +252,7 @@ fn main() -> wry::Result<()> {
     };
 
     let ipc_proxy = proxy.clone();
+    let nav_proxy = proxy.clone();
     let ipc_rt = runtime.handle().clone();
     let ipc_sb = sb_client.clone();
     let ipc_it = innertube_client.clone();
@@ -263,6 +265,32 @@ fn main() -> wry::Result<()> {
         .with_initialization_script(&init_script)
         .with_autoplay(true)
         .with_devtools(cfg!(debug_assertions))
+        .with_new_window_req_handler(move |url| {
+            let is_youtube_family = url.contains("youtube.com")
+                || url.contains("youtubekids.com")
+                || url.contains("youtu.be");
+            if is_youtube_family {
+                let _ = nav_proxy.send_event(UserEvent::Navigate(url));
+                return false;
+            }
+            if url.starts_with("https://accounts.google.com") {
+                return true;
+            }
+            // Open external links (e.g. from video descriptions) in default system browser
+            if url.starts_with("http://") || url.starts_with("https://") {
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = std::process::Command::new("open").arg(&url).spawn();
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    let _ = std::process::Command::new("cmd")
+                        .args(["/C", "start", "", &url])
+                        .spawn();
+                }
+            }
+            false
+        })
         .with_ipc_handler(move |req| {
             let body = req.body();
             match serde_json::from_str::<IpcMessage>(body) {
@@ -348,6 +376,9 @@ fn main() -> wry::Result<()> {
             }
             | Event::UserEvent(UserEvent::ExitTest) => {
                 *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(UserEvent::Navigate(url)) => {
+                let _ = webview.load_url(&url);
             }
             Event::UserEvent(UserEvent::SponsorSegments { video_id, segments }) => {
                 if let (Ok(vid_json), Ok(seg_json)) = (
