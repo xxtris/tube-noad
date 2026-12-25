@@ -114,7 +114,7 @@ pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
         None,
     );
     let toggle_hybrid_player = CheckMenuItem::new(
-        "Chế độ phát siêu tốc không delay (Hybrid Player)",
+        "Chế độ phát siêu tốc (Instant-Start Handoff)",
         true,
         config.hybrid_player_enabled,
         None,

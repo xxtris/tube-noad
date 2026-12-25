@@ -8,10 +8,33 @@
   let activeStream = null;
   let activeDestroyFn = null;
   let fallbackTimer = null;
-  let nativeSuppressed = false;
-  let userForcedNativeForVideo = null;
+  let nativeMutedForWarmup = false;
+  let handedOffVideoId = null;
   let savedVolume = 1.0;
   let savedMuted = false;
+
+  const ICON_PATHS = {
+    play: 'M12,26 18.5,22 18.5,14 12,10 z M18.5,22 25,18 25,18 18.5,14 z',
+    pause: 'M12,26 16,26 16,10 12,10 z M21,26 25,26 25,10 21,10 z',
+    volume: 'M8,21 L12,21 L17,26 L17,10 L12,15 L8,15 L8,21 Z M19,14 L19,22 C20.48,21.32 21.5,19.77 21.5,18 C21.5,16.26 20.48,14.74 19,14 Z M19,11.29 C21.89,12.15 24,14.83 24,18 C24,21.17 21.89,23.85 19,24.71 L19,26.77 C23.01,25.86 26,22.28 26,18 C26,13.72 23.01,10.14 19,9.23 L19,11.29 Z',
+    muted: 'M21.48,17.98 C21.48,16.24 20.46,14.72 19,13.98 L19,16.19 L21.45,18.64 C21.47,18.42 21.48,18.2 21.48,17.98 Z M24,17.98 C24,18.92 23.8,19.8 23.46,20.62 L24.97,22.13 C25.63,20.89 26,19.48 26,17.98 C26,13.7 23.01,10.12 19,9.21 L19,11.27 C21.89,12.13 24,14.81 24,17.98 Z M9.27,9 L8,10.27 L12.73,15 L8,15 L8,21 L12,21 L17,26 L17,19.27 L21.25,23.52 C20.58,24.04 19.83,24.45 19,24.7 L19,26.76 C20.38,26.45 21.63,25.81 22.69,24.95 L24.73,27 L26,25.73 L17,16.73 L9.27,9 Z M17,10 L14.91,12.09 L17,14.18 L17,10 Z',
+    settings: 'm 23.94,18.78 c .03,-0.25 .05,-0.51 .05,-0.78 0,-0.27 -0.02,-0.52 -0.05,-0.78 l 1.68,-1.32 c .15,-0.12 .19,-0.33 .09,-0.51 l -1.6,-2.76 c -0.09,-0.17 -0.31,-0.24 -0.48,-0.17 l -1.99,.8 c -0.41,-0.32 -0.86,-0.58 -1.35,-0.78 l -0.30,-2.12 c -0.02,-0.19 -0.19,-0.33 -0.39,-0.33 l -3.2,0 c -0.2,0 -0.36,.14 -0.39,.33 l -0.30,2.12 c -0.48,.2 -0.93,.47 -1.35,.78 l -1.99,-0.8 c -0.18,-0.07 -0.39,0 -0.48,.17 l -1.6,2.76 c -0.10,.17 -0.05,.39 .09,.51 l 1.68,1.32 c -0.03,.25 -0.05,.52 -0.05,.78 0,.26 .02,.52 .05,.78 l -1.68,1.32 c -0.15,.12 -0.19,.33 -0.09,.51 l 1.6,2.76 c .09,.17 .31,.24 .48,.17 l 1.99,-0.8 c .41,.32 .86,.58 1.35,.78 l .30,2.12 c .02,.19 .19,.33 .39,.33 l 3.2,0 c .2,0 .36,-0.14 .39,-0.33 l .30,-2.12 c .48,-0.2 .93,-0.47 1.35,-0.78 l 1.99,.8 c .18,.07 .39,0 .48,-0.17 l 1.6,-2.76 c .09,-0.17 .05,-0.39 -0.09,-0.51 l -1.68,-1.32 0,0 z m -5.94,2.01 c -1.54,0 -2.8,-1.25 -2.8,-2.8 0,-1.54 1.25,-2.8 2.8,-2.8 1.54,0 2.8,1.25 2.8,2.8 0,1.54 -1.25,2.8 -2.8,2.8 l 0,0 z',
+    pip: 'M25,17 L17,17 L17,23 L25,23 L25,17 L25,17 Z M29,25 L29,10.98 C29,9.88 28.1,9 27,9 L9,9 C7.9,9 7,9.88 7,10.98 L7,25 C7,26.1 7.9,27 9,27 L27,27 C28.1,27 29,26.1 29,25 L29,25 Z M27,25.02 L9,25.02 L9,10.97 L27,10.97 L27,25.02 L27,25.02 Z',
+    fullscreen: 'm 10,16 2,0 0,-4 4,0 0,-2 L 10,10 l 0,6 0,0 z M 20,10 l 0,2 4,0 0,4 2,0 L 26,10 l -6,0 0,0 z M 24,24 l -4,0 0,2 L 26,26 l 0,-6 -2,0 0,4 0,0 z M 12,20 l -2,0 0,6 6,0 0,-2 -4,0 0,-4 0,0 z',
+  };
+
+  function setBtnIcon(btn, iconName) {
+    while (btn.firstChild) btn.removeChild(btn.firstChild);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 36 36');
+    svg.setAttribute('width', '100%');
+    svg.setAttribute('height', '100%');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('fill', '#fff');
+    path.setAttribute('d', ICON_PATHS[iconName] || '');
+    svg.appendChild(path);
+    btn.appendChild(svg);
+  }
 
   function getWatchVideoId() {
     try {
@@ -31,16 +54,12 @@
     return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`;
   }
 
-  function suppressNativePlayer(suppress) {
-    nativeSuppressed = suppress;
+  // Keep native player silently warming up in the background (muted, NOT paused)
+  function keepNativeMutedWarmup() {
+    if (!nativeMutedForWarmup) return;
     const nativeVideo = document.querySelector('#movie_player video.html5-main-video');
-    if (nativeVideo && suppress) {
+    if (nativeVideo && !nativeVideo.muted) {
       nativeVideo.muted = true;
-      if (!nativeVideo.paused) {
-        try {
-          nativeVideo.pause();
-        } catch (_) {}
-      }
     }
   }
 
@@ -60,27 +79,65 @@
     activeStream = null;
   }
 
-  function fallbackToNative(reason) {
+  // Seamless handoff to native YouTube player at the exact currentTime (zero reload, zero jump)
+  function handoffToNative(reason, isErrorFallback) {
     const hybridVideo = document.getElementById('__yt_mac_hybrid_video__');
     const resumeAt = hybridVideo && isFinite(hybridVideo.currentTime) ? hybridVideo.currentTime : 0;
+    const targetRate = hybridVideo ? hybridVideo.playbackRate : 1;
+    const targetVol = hybridVideo ? hybridVideo.volume : savedVolume;
+    const targetMuted = hybridVideo ? hybridVideo.muted : savedMuted;
+    const wasPaused = hybridVideo ? hybridVideo.paused : false;
 
-    destroyHybridOverlay();
-    nativeSuppressed = false;
+    handedOffVideoId = activeVideoId;
+    nativeMutedForWarmup = false;
+
     const nativeVideo = document.querySelector('#movie_player video.html5-main-video');
-    if (nativeVideo) {
-      nativeVideo.muted = false;
-      if (resumeAt > 1) {
-        const applyResume = () => {
-          try {
-            nativeVideo.currentTime = resumeAt;
-          } catch (_) {}
-        };
-        if (nativeVideo.readyState >= 1) applyResume();
-        else nativeVideo.addEventListener('loadedmetadata', applyResume, { once: true });
+    const root = document.getElementById('__yt_mac_hybrid_root__');
+
+    const finishSwap = () => {
+      if (nativeVideo) {
+        try {
+          nativeVideo.volume = targetVol;
+          nativeVideo.playbackRate = targetRate;
+          nativeVideo.muted = targetMuted;
+          if (wasPaused) nativeVideo.pause();
+          else nativeVideo.play().catch(() => {});
+        } catch (_) {}
       }
-      nativeVideo.play().catch(() => {});
+      if (root) {
+        root.style.opacity = '0';
+        setTimeout(() => destroyHybridOverlay(), 120);
+      } else {
+        destroyHybridOverlay();
+      }
+    };
+
+    if (nativeVideo && resumeAt > 0.3) {
+      let swapped = false;
+      const doSwapOnce = () => {
+        if (swapped) return;
+        swapped = true;
+        finishSwap();
+      };
+      const seekAndSwap = () => {
+        try {
+          nativeVideo.currentTime = resumeAt;
+          nativeVideo.addEventListener('seeked', doSwapOnce, { once: true });
+          setTimeout(doSwapOnce, 320);
+        } catch (_) {
+          doSwapOnce();
+        }
+      };
+      if (nativeVideo.readyState >= 1) seekAndSwap();
+      else {
+        nativeVideo.addEventListener('loadedmetadata', seekAndSwap, { once: true });
+        setTimeout(doSwapOnce, 450);
+      }
+    } else {
+      finishSwap();
     }
-    if (reason && window.ipc) {
+
+    if (isErrorFallback && reason && window.ipc) {
       try {
         window.ipc.postMessage(
           JSON.stringify({
@@ -95,7 +152,6 @@
     }
   }
 
-  // Parse ISO BMFF sidx box to obtain exact segment byte & time ranges
   function parseSidx(buffer, indexEndByte) {
     const view = new DataView(buffer);
     if (view.byteLength < 32) return [];
@@ -246,7 +302,8 @@
         justify-content: center;
         overflow: hidden;
         user-select: none;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        transition: opacity 0.12s ease;
+        font-family: "YouTube Noto", Roboto, Arial, Helvetica, sans-serif;
       }
       #movie_player:has(#__yt_mac_hybrid_root__) > :not(#__yt_mac_hybrid_root__) {
         visibility: hidden !important;
@@ -265,13 +322,12 @@
         left: 0;
         right: 0;
         bottom: 0;
-        padding: 28px 14px 10px;
-        background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
-        color: #fff;
+        padding: 36px 12px 4px;
+        background: linear-gradient(to top, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.35) 55%, transparent 100%);
+        color: #eee;
         display: flex;
         flex-direction: column;
-        gap: 8px;
-        transition: opacity 0.2s ease;
+        transition: opacity 0.25s cubic-bezier(0, 0, 0.2, 1);
       }
       #__yt_mac_hybrid_root__.controls-hidden #__yt_mac_hybrid_controls__ {
         opacity: 0;
@@ -279,29 +335,28 @@
       }
       .__yt_mac_progress_wrap__ {
         position: relative;
-        height: 14px;
+        height: 16px;
         display: flex;
         align-items: center;
         cursor: pointer;
+        margin-bottom: 2px;
       }
       .__yt_mac_progress_bg__ {
         position: relative;
         width: 100%;
-        height: 4px;
-        background: rgba(255, 255, 255, 0.25);
-        border-radius: 2px;
-        overflow: hidden;
-        transition: height 0.12s ease;
+        height: 3px;
+        background: rgba(255, 255, 255, 0.2);
+        transition: height 0.1s ease;
       }
       .__yt_mac_progress_wrap__:hover .__yt_mac_progress_bg__ {
-        height: 6px;
+        height: 5px;
       }
       .__yt_mac_progress_buf__ {
         position: absolute;
         left: 0;
         top: 0;
         bottom: 0;
-        background: rgba(255, 255, 255, 0.45);
+        background: rgba(255, 255, 255, 0.4);
         width: 0%;
       }
       .__yt_mac_progress_cur__ {
@@ -309,56 +364,107 @@
         left: 0;
         top: 0;
         bottom: 0;
-        background: #ff0033;
+        background: #f00;
         width: 0%;
+      }
+      .__yt_mac_scrubber__ {
+        position: absolute;
+        right: -6px;
+        top: 50%;
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        background: #f00;
+        transform: translateY(-50%) scale(0);
+        transition: transform 0.1s ease;
+      }
+      .__yt_mac_progress_wrap__:hover .__yt_mac_scrubber__ {
+        transform: translateY(-50%) scale(1);
       }
       .__yt_mac_row__ {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
-        font-size: 13px;
+        height: 44px;
       }
       .__yt_mac_group__ {
         display: flex;
         align-items: center;
-        gap: 8px;
+        height: 100%;
       }
-      .__yt_mac_btn__ {
-        background: rgba(255, 255, 255, 0.12);
+      .__yt_mac_icon_btn__ {
+        width: 40px;
+        height: 40px;
+        padding: 2px;
+        background: transparent;
         border: none;
-        color: #fff;
-        border-radius: 6px;
-        padding: 4px 9px;
-        font-size: 12px;
         cursor: pointer;
-        line-height: 1.4;
+        opacity: 0.9;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: opacity 0.1s ease;
       }
-      .__yt_mac_btn__:hover {
-        background: rgba(255, 255, 255, 0.24);
+      .__yt_mac_icon_btn__:hover {
+        opacity: 1;
       }
-      .__yt_mac_select__ {
-        background: rgba(25, 25, 25, 0.9);
-        color: #fff;
-        border: 1px solid rgba(255, 255, 255, 0.25);
-        border-radius: 6px;
-        padding: 3px 6px;
-        font-size: 12px;
-        cursor: pointer;
-      }
-      .__yt_mac_badge__ {
-        background: rgba(255, 0, 51, 0.22);
-        border: 1px solid rgba(255, 0, 51, 0.55);
-        color: #ff8099;
-        border-radius: 999px;
-        padding: 2px 8px;
-        font-size: 11px;
-        font-weight: 600;
+      .__yt_mac_vol_wrap__ {
+        display: flex;
+        align-items: center;
       }
       .__yt_mac_vol__ {
-        width: 72px;
-        accent-color: #ff0033;
+        width: 52px;
+        height: 3px;
+        accent-color: #fff;
         cursor: pointer;
+        margin-right: 10px;
+      }
+      .__yt_mac_time__ {
+        font-size: 13px;
+        color: #ddd;
+        letter-spacing: 0.2px;
+        padding: 0 6px;
+        white-space: nowrap;
+      }
+      .__yt_mac_settings_menu__ {
+        position: absolute;
+        right: 12px;
+        bottom: 54px;
+        width: 220px;
+        background: rgba(28, 28, 28, 0.92);
+        backdrop-filter: blur(8px);
+        border-radius: 12px;
+        padding: 8px 0;
+        color: #eee;
+        font-size: 13px;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
+        display: none;
+        z-index: 10;
+      }
+      .__yt_mac_settings_menu__.open {
+        display: block;
+      }
+      .__yt_mac_menu_row__ {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 14px;
+      }
+      .__yt_mac_menu_row__:hover {
+        background: rgba(255, 255, 255, 0.1);
+      }
+      .__yt_mac_menu_select__ {
+        background: transparent;
+        color: #fff;
+        border: none;
+        font-size: 13px;
+        cursor: pointer;
+        text-align: right;
+        outline: none;
+      }
+      .__yt_mac_menu_select__ option {
+        background: #212121;
+        color: #fff;
       }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -366,7 +472,7 @@
 
   function mountHybridPlayer(stream) {
     if (typeof MediaSource === 'undefined') {
-      fallbackToNative('no_mediasource');
+      handoffToNative('no_mediasource', true);
       return;
     }
 
@@ -378,21 +484,21 @@
       document.querySelector('#player-container-inner') ||
       document.querySelector('ytd-player');
     if (!host) {
-      fallbackToNative('no_player_host');
+      handoffToNative('no_player_host', true);
       return;
     }
 
-    // Filter video tracks supported by browser MSE
     const supportedVideos = stream.video_tracks.filter((t) =>
       MediaSource.isTypeSupported(t.mime_type)
     );
     if (!supportedVideos.length || !MediaSource.isTypeSupported(stream.audio_track.mime_type)) {
-      fallbackToNative('mse_codec_unsupported');
+      handoffToNative('mse_codec_unsupported', true);
       return;
     }
 
     activeStream = stream;
-    suppressNativePlayer(true);
+    nativeMutedForWarmup = true;
+    keepNativeMutedWarmup();
 
     let selectedTrack =
       supportedVideos.find((t) => t.height <= 1080) || supportedVideos[0];
@@ -423,6 +529,9 @@
     progressBuf.className = '__yt_mac_progress_buf__';
     const progressCur = document.createElement('div');
     progressCur.className = '__yt_mac_progress_cur__';
+    const scrubber = document.createElement('div');
+    scrubber.className = '__yt_mac_scrubber__';
+    progressCur.appendChild(scrubber);
     progressBg.appendChild(progressBuf);
     progressBg.appendChild(progressCur);
     progressWrap.appendChild(progressBg);
@@ -434,12 +543,15 @@
     left.className = '__yt_mac_group__';
 
     const playBtn = document.createElement('button');
-    playBtn.className = '__yt_mac_btn__';
-    playBtn.textContent = '⏸';
+    playBtn.className = '__yt_mac_icon_btn__';
+    setBtnIcon(playBtn, 'pause');
+
+    const volWrap = document.createElement('div');
+    volWrap.className = '__yt_mac_vol_wrap__';
 
     const muteBtn = document.createElement('button');
-    muteBtn.className = '__yt_mac_btn__';
-    muteBtn.textContent = savedMuted ? '🔇' : '🔊';
+    muteBtn.className = '__yt_mac_icon_btn__';
+    setBtnIcon(muteBtn, savedMuted ? 'muted' : 'volume');
 
     const volSlider = document.createElement('input');
     volSlider.type = 'range';
@@ -448,31 +560,58 @@
     volSlider.step = '0.05';
     volSlider.value = String(savedMuted ? 0 : savedVolume);
     volSlider.className = '__yt_mac_vol__';
+    volWrap.append(muteBtn, volSlider);
 
     const timeLabel = document.createElement('span');
+    timeLabel.className = '__yt_mac_time__';
     timeLabel.textContent = `0:00 / ${formatTime(stream.duration_secs)}`;
 
-    const fastBadge = document.createElement('span');
-    fastBadge.className = '__yt_mac_badge__';
-    fastBadge.textContent = 'TubeNoad Fast';
-
-    left.append(playBtn, muteBtn, volSlider, timeLabel, fastBadge);
+    left.append(playBtn, volWrap, timeLabel);
 
     const right = document.createElement('div');
     right.className = '__yt_mac_group__';
 
+    const settingsBtn = document.createElement('button');
+    settingsBtn.className = '__yt_mac_icon_btn__';
+    setBtnIcon(settingsBtn, 'settings');
+
+    const pipBtn = document.createElement('button');
+    pipBtn.className = '__yt_mac_icon_btn__';
+    setBtnIcon(pipBtn, 'pip');
+
+    const fsBtn = document.createElement('button');
+    fsBtn.className = '__yt_mac_icon_btn__';
+    setBtnIcon(fsBtn, 'fullscreen');
+
+    right.append(settingsBtn, pipBtn, fsBtn);
+    row.append(left, right);
+    controls.append(progressWrap, row);
+
+    // YouTube-style settings popover (Speed & Quality)
+    const settingsMenu = document.createElement('div');
+    settingsMenu.className = '__yt_mac_settings_menu__';
+
+    const speedRow = document.createElement('div');
+    speedRow.className = '__yt_mac_menu_row__';
+    const speedLbl = document.createElement('span');
+    speedLbl.textContent = 'Playback speed';
     const speedSel = document.createElement('select');
-    speedSel.className = '__yt_mac_select__';
+    speedSel.className = '__yt_mac_menu_select__';
     for (const sp of [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]) {
       const opt = document.createElement('option');
       opt.value = String(sp);
-      opt.textContent = `${sp}x`;
+      opt.textContent = sp === 1 ? 'Normal' : `${sp}x`;
       if (sp === 1) opt.selected = true;
       speedSel.appendChild(opt);
     }
+    speedRow.append(speedLbl, speedSel);
 
+    const qualityRow = document.createElement('div');
+    qualityRow.className = '__yt_mac_menu_row__';
+    const qualityLbl = document.createElement('span');
+    qualityLbl.textContent = 'Quality';
     const qualitySel = document.createElement('select');
-    qualitySel.className = '__yt_mac_select__';
+    qualitySel.className = '__yt_mac_menu_select__';
     for (const tr of supportedVideos) {
       const opt = document.createElement('option');
       opt.value = tr.url;
@@ -480,24 +619,10 @@
       if (tr.url === selectedTrack.url) opt.selected = true;
       qualitySel.appendChild(opt);
     }
+    qualityRow.append(qualityLbl, qualitySel);
+    settingsMenu.append(speedRow, qualityRow);
 
-    const pipBtn = document.createElement('button');
-    pipBtn.className = '__yt_mac_btn__';
-    pipBtn.textContent = 'PiP';
-
-    const nativeBtn = document.createElement('button');
-    nativeBtn.className = '__yt_mac_btn__';
-    nativeBtn.textContent = 'Native';
-    nativeBtn.title = 'Switch to original YouTube player for this video';
-
-    const fsBtn = document.createElement('button');
-    fsBtn.className = '__yt_mac_btn__';
-    fsBtn.textContent = '⛶';
-
-    right.append(speedSel, qualitySel, pipBtn, nativeBtn, fsBtn);
-    row.append(left, right);
-    controls.append(progressWrap, row);
-    root.append(video, controls);
+    root.append(video, controls, settingsMenu);
 
     if (getComputedStyle(host).position === 'static') {
       host.style.position = 'relative';
@@ -520,16 +645,6 @@
     let vFailures = 0;
     let aFailures = 0;
     let currentVideoTrack = selectedTrack;
-
-    function evictOldBuffer(sb, curSec) {
-      try {
-        if (!sb || sb.updating || curSec < 45) return;
-        const removeEnd = curSec - 30;
-        if (sb.buffered.length > 0 && sb.buffered.start(0) < removeEnd - 5) {
-          sb.remove(0, removeEnd);
-        }
-      } catch (_) {}
-    }
 
     activeDestroyFn = () => {
       destroyed = true;
@@ -579,38 +694,22 @@
       const cur = video.currentTime || 0;
       const startIdx = findSegmentIndex(segs, cur);
 
-      // Buffer up to 25 seconds ahead
+      // Buffer up to 18s ahead (native player hands off around ~8-14s well before 40s PO-token cutoff)
       let targetIdx = -1;
       for (let i = startIdx; i < segs.length; i++) {
-        if (segs[i].startSec > cur + 25) break;
+        if (segs[i].startSec > cur + 18) break;
         if (!loaded.has(i)) {
           targetIdx = i;
           break;
         }
       }
 
-      if (targetIdx === -1) {
-        if (
-          vSegments.length > 0 &&
-          aSegments.length > 0 &&
-          vLoaded.has(vSegments.length - 1) &&
-          aLoaded.has(aSegments.length - 1) &&
-          !vBuf.updating &&
-          !aBuf.updating &&
-          ms.readyState === 'open'
-        ) {
-          try {
-            ms.endOfStream();
-          } catch (_) {}
-        }
-        return;
-      }
+      if (targetIdx === -1) return;
 
       if (isVideo) vPumping = true;
       else aPumping = true;
 
       try {
-        evictOldBuffer(sb, cur);
         const seg = segs[targetIdx];
         const data = await fetchRange(track.url, seg.byteStart, seg.byteEnd, abortCtrl.signal);
         if (destroyed || ms.readyState !== 'open') return;
@@ -621,14 +720,38 @@
       } catch (err) {
         if (!destroyed && err && err.name !== 'AbortError') {
           const fails = isVideo ? ++vFailures : ++aFailures;
-          // Only fall back after 3 consecutive segment failures (prevents spurious mid-video reloads)
           if (fails >= 3) {
-            fallbackToNative(`mse_pump_${kind}_${err.message || err}`);
+            handoffToNative(`mse_pump_${kind}_${err.message || err}`, true);
           }
         }
       } finally {
         if (isVideo) vPumping = false;
         else aPumping = false;
+      }
+    }
+
+    // Check if YouTube's native player has finished its background warmup -> hand off seamlessly!
+    function checkSeamlessNativeHandoff() {
+      if (destroyed) return;
+      if (video.currentTime < 3.0) return;
+
+      const nativePlayer = document.getElementById('movie_player');
+      const nativeVideo = document.querySelector('#movie_player video.html5-main-video');
+      if (!nativePlayer || !nativeVideo) return;
+
+      const adActive =
+        nativePlayer.classList.contains('ad-showing') ||
+        nativePlayer.classList.contains('ad-interrupting');
+      if (adActive) return;
+
+      // Native stream is buffered & past any 5-10s startup penalty -> hand off smoothly at exact currentTime
+      if (
+        nativeVideo.readyState >= 3 &&
+        isFinite(nativeVideo.duration) &&
+        nativeVideo.duration > 0 &&
+        nativeVideo.currentTime > 0.2
+      ) {
+        handoffToNative('seamless_handoff', false);
       }
     }
 
@@ -662,11 +785,10 @@
           aSegments = as_;
 
           if (!vSegments.length || !aSegments.length) {
-            fallbackToNative('empty_sidx');
+            handoffToNative('empty_sidx', true);
             return;
           }
 
-          // Respect ?t= parameter
           try {
             const tParam = new URL(window.location.href).searchParams.get('t');
             if (tParam) {
@@ -675,16 +797,17 @@
             }
           } catch (_) {}
 
-          // Load first segment of both tracks in parallel for sub-second start
           await Promise.all([pumpTrack('video'), pumpTrack('audio')]);
           if (destroyed) return;
 
-          suppressNativePlayer(true);
+          keepNativeMutedWarmup();
           video.play().catch(() => {});
 
           pumpTimer = setInterval(() => {
             if (destroyed) return;
-            if (nativeSuppressed) suppressNativePlayer(true);
+            keepNativeMutedWarmup();
+            checkSeamlessNativeHandoff();
+            if (destroyed) return;
             pumpTrack('video');
             pumpTrack('audio');
 
@@ -703,7 +826,7 @@
           }, 250);
         } catch (err) {
           if (!destroyed && err && err.name !== 'AbortError') {
-            fallbackToNative(`mse_init_${err.message || err}`);
+            handoffToNative(`mse_init_${err.message || err}`, true);
           }
         }
       },
@@ -713,22 +836,19 @@
     video.addEventListener('error', () => {
       if (destroyed) return;
       const code = video.error ? video.error.code : 'none';
-      fallbackToNative(`mse_video_error_code=${code}`);
+      handoffToNative(`mse_video_error_code=${code}`, true);
     });
     video.addEventListener('play', () => {
-      playBtn.textContent = '⏸';
+      setBtnIcon(playBtn, 'pause');
     });
     video.addEventListener('pause', () => {
-      playBtn.textContent = '▶';
+      setBtnIcon(playBtn, 'play');
     });
 
     function togglePlay() {
-      if (video.paused) {
-        suppressNativePlayer(true);
-        video.play().catch(() => {});
-      } else {
-        video.pause();
-      }
+      settingsMenu.classList.remove('open');
+      if (video.paused) video.play().catch(() => {});
+      else video.pause();
     }
     playBtn.addEventListener('click', togglePlay);
     video.addEventListener('click', togglePlay);
@@ -737,7 +857,7 @@
     muteBtn.addEventListener('click', () => {
       video.muted = !video.muted;
       savedMuted = video.muted;
-      muteBtn.textContent = video.muted ? '🔇' : '🔊';
+      setBtnIcon(muteBtn, video.muted ? 'muted' : 'volume');
       volSlider.value = String(video.muted ? 0 : video.volume);
     });
 
@@ -747,7 +867,7 @@
       video.muted = val === 0;
       savedVolume = val > 0 ? val : savedVolume;
       savedMuted = video.muted;
-      muteBtn.textContent = video.muted ? '🔇' : '🔊';
+      setBtnIcon(muteBtn, video.muted ? 'muted' : 'volume');
     });
 
     progressWrap.addEventListener('click', (e) => {
@@ -755,6 +875,11 @@
       const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
       const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : stream.duration_secs;
       if (dur > 0) seekTo(ratio * dur);
+    });
+
+    settingsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      settingsMenu.classList.toggle('open');
     });
 
     speedSel.addEventListener('change', () => {
@@ -780,11 +905,6 @@
       }
     });
 
-    nativeBtn.addEventListener('click', () => {
-      userForcedNativeForVideo = activeVideoId;
-      fallbackToNative('user_switched_native');
-    });
-
     fsBtn.addEventListener('click', () => {
       if (document.fullscreenElement) {
         document.exitFullscreen().catch(() => {});
@@ -799,7 +919,9 @@
       root.classList.remove('controls-hidden');
       if (hideControlsTimer) clearTimeout(hideControlsTimer);
       hideControlsTimer = setTimeout(() => {
-        if (!video.paused) root.classList.add('controls-hidden');
+        if (!video.paused && !settingsMenu.classList.contains('open')) {
+          root.classList.add('controls-hidden');
+        }
       }, 2600);
     }
     root.addEventListener('mousemove', wakeControls);
@@ -855,7 +977,7 @@
       fallbackTimer = null;
     }
     if (!window.__YT_MAC_CONFIG__ || !window.__YT_MAC_CONFIG__.hybridPlayerEnabled) {
-      fallbackToNative(null);
+      handoffToNative(null, false);
       return;
     }
     if (
@@ -864,7 +986,7 @@
       !streamInfo.video_tracks ||
       !streamInfo.video_tracks.length
     ) {
-      fallbackToNative('innertube_unavailable');
+      handoffToNative('innertube_unavailable', true);
       return;
     }
     mountHybridPlayer(streamInfo);
@@ -895,21 +1017,26 @@
     if (!enabled || !vid) {
       if (activeVideoId !== null) {
         activeVideoId = null;
+        handedOffVideoId = null;
         destroyHybridOverlay();
-        nativeSuppressed = false;
+        nativeMutedForWarmup = false;
+        const nativeVideo = document.querySelector('#movie_player video.html5-main-video');
+        if (nativeVideo) nativeVideo.muted = savedMuted;
       }
       return;
     }
 
-    if (vid === userForcedNativeForVideo) return;
+    if (vid === handedOffVideoId) return;
     if (vid === activeVideoId) {
-      if (nativeSuppressed) suppressNativePlayer(true);
+      keepNativeMutedWarmup();
       return;
     }
 
     activeVideoId = vid;
+    handedOffVideoId = null;
     destroyHybridOverlay();
-    suppressNativePlayer(true);
+    nativeMutedForWarmup = true;
+    keepNativeMutedWarmup();
 
     if (window.ipc && typeof window.ipc.postMessage === 'function') {
       window.ipc.postMessage(
@@ -920,11 +1047,11 @@
       );
       fallbackTimer = setTimeout(() => {
         if (!activeStream && activeVideoId === vid) {
-          fallbackToNative('extractor_timeout');
+          handoffToNative('extractor_timeout', true);
         }
       }, 2500);
     } else {
-      fallbackToNative('no_ipc');
+      handoffToNative('no_ipc', true);
     }
   }
 
