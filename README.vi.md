@@ -17,10 +17,10 @@ Mọi bản build mới từ GitHub Actions đều được tự động cập n
 
 ## Kiến trúc & Cơ chế hoạt động
 
-1. **Hybrid Fast Player + Tự động Fallback (`src/innertube.rs` + `assets/scripts/hybrid_player.js`):**
-   * Giữ nguyên Trang chủ, Tìm kiếm, Đề xuất, Bình luận và Đăng nhập Google của YouTube, đồng thời thay trình phát video bằng trình phát **HTML5 MediaSource (MSE) + `sidx`** (1 thẻ `<video>` duy nhất) nhận luồng trực tiếp từ Rust `IOS` InnerTube qua IPC — **không dính phạt delay 5–10 giây của YouTube Web, không quảng cáo, không lỗi CORS/ATS**.
-   * Hỗ trợ đầy đủ chọn chất lượng (1080p/720p/480p/360p), tốc độ phát, Picture-in-Picture, Fullscreen, phím tắt (`Space`, `J`/`K`/`L`, `←`/`→`, `M`, `F`) và SponsorBlock.
-   * **Tự động Fallback:** Livestream, video DRM/hội viên hoặc bất kỳ lỗi trích xuất nào sẽ lập tức chuyển mượt về trình phát YouTube gốc (`#movie_player` đã có AdBlock), kèm nút **Native** ngay trên trình phát và công tắc bật/tắt trong menu **AdBlock**.
+1. **Hybrid Fast Player + Chuyển giao mượt Instant-Start Handoff (`src/innertube.rs` + `assets/scripts/hybrid_player.js`):**
+   * Giữ nguyên Trang chủ, Tìm kiếm, Đề xuất, Bình luận và Đăng nhập Google của YouTube, đồng thời khởi phát video ngay trong **~1.5–2.5 giây** bằng trình phát **HTML5 MediaSource (MSE) + `sidx`** có giao diện SVG chuẩn YouTube nhận luồng từ Rust `IOS` InnerTube qua IPC (không dính CORS/ATS, không quảng cáo, vượt qua đoạn phạt đệm chậm 5–10 giây của YouTube Web).
+   * Trong lúc bạn xem ~8–12 giây đầu, `#movie_player` gốc đệm ngầm (tắt tiếng) phía sau; khi sẵn sàng (`readyState = 4` + đệm sẵn ≥ 2.5s), TubeNoad khóa pha (`≤ 45ms`) và **crossfade âm thanh + hình ảnh 180ms (`cos`/`sin` equal-power)** sang video gốc đang chạy ngay bên dưới (không chớp đen, không dính lỗi `403` PO Token ở giây 40, giữ đủ lịch sử xem & phụ đề).
+   * Hỗ trợ đầy đủ: **Phụ đề CC (`C`)**, **Chế độ chiếu rạp (`T`)**, **Fullscreen (`F`, giữ nguyên xuyên suốt lúc chuyển giao)**, **PiP**, Chất lượng/Tốc độ, SponsorBlock và công tắc bật/tắt trong menu **AdBlock**.
 2. **Tầng WebKit Native (`src/blocker.rs` + `assets/content_rules.json`):**
    * Nạp `WKContentRuleList` trực tiếp vào `WKUserContentController` trên macOS để ẩn banner, thẻ tài trợ và bật chế độ Fullscreen gốc.
    * Không chặn cứng tên miền mạng ở tầng WebKit để tránh kích hoạt bẫy `onerror` Anti-Adblock của YouTube.

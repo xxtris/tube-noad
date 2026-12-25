@@ -17,10 +17,10 @@ Every push to `main` automatically builds and updates the latest macOS and Windo
 
 ## Architecture & How It Works
 
-1. **Hybrid Fast Player + Auto-Fallback (`src/innertube.rs` + `assets/scripts/hybrid_player.js`):**
-   * Keeps YouTube's official Home, Search, Recommendations, Comments, and Google Sign-In UI intact while replacing the video player with a fast single-element **HTML5 MediaSource (MSE) + `sidx`** player backed by Rust's `IOS` InnerTube stream extractor (delivered over IPC — zero CORS/ATS issues, zero 5–10s server-side Web throttling, zero ads).
-   * Supports 1080p/720p/480p/360p quality switching, playback speed, Picture-in-Picture, Fullscreen, keyboard shortcuts (`Space`, `J`/`K`/`L`, `←`/`→`, `M`, `F`), and SponsorBlock.
-   * **Automatic Fallback:** Livestreams, DRM/members-only videos, or any extraction/media error seamlessly fall back to YouTube's native `#movie_player` (with AdBlock active), and users can toggle Hybrid Player on/off anytime from the **AdBlock** menu or the player's **Native** button.
+1. **Hybrid Fast Player + Seamless Instant-Start Handoff (`src/innertube.rs` + `assets/scripts/hybrid_player.js`):**
+   * Keeps YouTube's official Home, Search, Recommendations, Comments, and Google Sign-In UI intact while starting playback in **~1.5–2.5s** via a YouTube-styled **HTML5 MediaSource (MSE) + `sidx`** player backed by Rust's `IOS` InnerTube extractor over IPC (zero CORS/ATS blocks, zero ads, bypasses YouTube Web's 5–10s server-side buffering penalty).
+   * While you watch the first ~8–12 seconds, YouTube's native `#movie_player` silently warms up muted in the background; once buffered (`readyState = 4` + ≥ 2.5s ahead), TubeNoad phase-locks both streams (`≤ 45ms`) and performs a **180ms equal-power (`cos`/`sin`) audio + visual crossfade** directly onto the live native video (zero black flash, zero 40s PO-Token `403` cutoff, full Watch History & CC).
+   * Includes YouTube-authentic SVG controls: **Subtitles/CC (`C`)**, **Theater Mode (`T`)**, **Fullscreen (`F`, persists seamlessly across handoff)**, **PiP**, Quality & Speed settings, SponsorBlock, and an on/off menu toggle in **AdBlock**.
 2. **WebKit Native Layer (`src/blocker.rs` + `assets/content_rules.json`):**
    * Loads a native `WKContentRuleList` into `WKUserContentController` on macOS for fast cosmetic banner/ad-slot hiding and enables native element Fullscreen.
    * Intentionally avoids hard network-level domain blocking in `WKContentRuleList` to prevent triggering YouTube's `onerror` anti-adblock bait probes.

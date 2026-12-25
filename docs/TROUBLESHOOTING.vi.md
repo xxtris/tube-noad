@@ -87,3 +87,28 @@ Tài liệu này ghi lại toàn bộ các lỗi thực tế đã phát sinh tro
 ### Cách xử lý
 * Đặt `User-Agent` chuẩn theo hệ điều hành (Safari trên macOS, Chrome trên Windows) để Google OAuth hoạt động bình thường.
 * Khai báo `Edit` submenu chuẩn với `PredefinedMenuItem` (`cut`, `copy`, `paste`, `select_all`, `undo`, `redo`) trong `muda` trên macOS.
+
+---
+
+## Vấn đề 8: Vượt phạt đệm chậm 5–10s phía server & giới hạn 40s PO Token của client `IOS`
+
+### Phát hiện thực tế
+1. **Phạt đệm phía server trên `WEB`:** Ngay cả khi đã vô hiệu hóa `onAbnormalityDetected` và lọc `/get_watch`, máy chủ YouTube vẫn có thể giữ `readyState = 0` trong 4–10 giây trên phiên bị gắn cờ.
+2. **`IOS` InnerTube trả luồng sạch trong ~450ms** (trong khi `ANDROID_VR`, `TVHTML5`, `WEB_EMBED` trả `LOGIN_REQUIRED`/`403`), **nhưng** không có PO Token thì `googlevideo.com` trả `HTTP 403 Forbidden` từ phân đoạn số 8 (~giây 35–40).
+3. **`fetch()` tới `http://127.0.0.1` hoặc custom scheme (`tubenoad://`)** từ trang `https://www.youtube.com` bị `WKWebView` chặn (`Load failed` do ATS/Mixed Content/CORS).
+4. **Lỗi lệch 2 byte `sidx`:** `reference_count` nằm ở byte `30` (v0) / `38` (v1), còn byte `28–29` / `36–37` là `reserved` (`0`).
+
+### Cách xử lý đã kiểm chứng (`src/innertube.rs` + `assets/scripts/hybrid_player.js`)
+* **Truyền phân đoạn qua Rust IPC:** Rust tải phân đoạn fMP4 (`avc1` + `mp4a.40.2`) với retry 3 lần và gửi base64 qua IPC vào trình phát **MSE + `sidx`** 1 thẻ `<video>` duy nhất — không dính CORS/ATS, không cần mở cổng mạng.
+* **Instant-Start Handoff:** Fast Player phát ngay từ `0:00` (~1.5–2.5s) trong khi `#movie_player` gốc đệm ngầm (tắt tiếng) phía sau. Khi player gốc đạt `readyState = 4` + đệm sẵn ≥ 2.5s (~giây 8–12, trước xa mốc 40s bị `403`), tự động chuyển giao mượt sang player gốc để xem không giới hạn thời lượng.
+
+---
+
+## Vấn đề 9: Tinh chỉnh chuyển giao mượt (Âm thanh, Chớp đen, Fullscreen/Chiếu rạp/CC, Trusted Types, Memory Leak)
+
+* **Gãy/khựng âm thanh lúc chuyển:** Chờ `readyState >= 4` + đệm sẵn ≥ 2.5s, làm nóng CoreAudio ở `volume = 0`, khóa pha 2 luồng trong phạm vi `≤ 45ms` bằng tinh chỉnh `playbackRate` (`±0.12`), sau đó chạy **crossfade âm thanh 180ms theo đường cong Equal-Power (`cos`/`sin`)**.
+* **Chớp màn hình đen:** Do CSS ẩn luôn `.html5-video-container` trong lúc Fast Player mờ dần. Sửa bằng ngoại trừ `:not(.html5-video-container)` để khung hình video gốc đã khóa pha luôn hiện sẵn bên dưới.
+* **Trusted Types CSP (`require-trusted-types-for 'script'`):** Gán `innerHTML = '<svg>...'` bị chặn trên `youtube.com`. Sửa bằng cách tạo toàn bộ SVG icon qua `document.createElementNS`.
+* **Đồng bộ Fullscreen / Chiếu rạp / Phụ đề CC:** Kích hoạt trực tiếp nút `.ytp-fullscreen-button`, `.ytp-size-button` và `.ytp-subtitles-button` gốc của YouTube để trạng thái `ytd-watch-flexy` luôn đồng bộ 100% trước và sau chuyển giao.
+* **Chống Memory Leak:** Xóa `window.__YT_MAC_HYBRID_SEEK__ = null`, gọi tường minh `abort()` / `removeSourceBuffer()` / `endOfStream()` cho MSE `SourceBuffer`, hủy `activeLockTimer` & `activeCrossfadeRaf` khi đóng/đổi video, và giới hạn cache Rust tối đa 64 video có dọn TTL.
+

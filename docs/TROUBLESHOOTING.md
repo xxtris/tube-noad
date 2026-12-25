@@ -87,3 +87,28 @@ This document records the real-world technical issues encountered while building
 ### Solution
 * Set standard platform `User-Agent` strings (Safari on macOS, Chrome on Windows) so Google OAuth works cleanly.
 * Registered a standard macOS `Edit` submenu (`PredefinedMenuItem::{undo,redo,cut,copy,paste,select_all}`) in `muda` so `Cmd+C`/`Cmd+V`/`Cmd+A` work inside YouTube search and comments.
+
+---
+
+## Issue 8: Bypassing YouTube's 5–10s Server-Side Buffering Penalty & 40s `IOS` PO-Token Cutoff
+
+### Findings
+1. **Server-side throttle on `WEB`:** Even with client-side anti-adblock neutralized (`onAbnormalityDetected` proxied, `/get_watch` pruned), YouTube's servers still throttle `readyState` at `0` for 4–10 seconds on flagged sessions/monetized videos.
+2. **`IOS` InnerTube delivers clean streams in ~450ms** (`ANDROID_VR`, `TVHTML5`, `WEB_EMBED` return `LOGIN_REQUIRED`/`403`), **but** without a PO Token `googlevideo.com` returns `HTTP 403 Forbidden` around segment 8 (~35–40s).
+3. **`fetch()` to `http://127.0.0.1` or custom schemes (`tubenoad://`)** from `https://www.youtube.com` fails in `WKWebView` (`Load failed` due to ATS/Mixed Content/CORS).
+4. **ISO BMFF `sidx` offset gotcha:** `reference_count` is at byte offset `30` (version 0) / `38` (version 1); bytes `28–29` / `36–37` are `reserved` (`0`).
+
+### Verified Solution (`src/innertube.rs` + `assets/scripts/hybrid_player.js`)
+* **IPC Media Delivery:** Rust fetches `IOS` adaptive fMP4 (`avc1` + `mp4a.40.2`) segments with retries and sends base64 chunks over `wry` IPC directly to a single-element HTML5 **MSE + `sidx`** player — zero CORS/ATS/open-port issues.
+* **Instant-Start Handoff:** Fast Player plays immediately from `0:00` (~1.5–2.5s) while native `#movie_player` silently warms up muted in the background. Once native reaches `readyState = 4` with ≥ 2.5s buffered ahead (~8–12s, well before the 40s `403` cutoff), TubeNoad hands off seamlessly to native YouTube for unlimited playback.
+
+---
+
+## Issue 9: Seamless Handoff Polish (Audio, Black Flash, Fullscreen/Theater/CC, Trusted Types, Memory Leaks)
+
+* **Audio stutter/break on handoff:** Fixed by waiting for `readyState >= 4` + ≥ 2.5s native buffer, pre-warming native audio at `volume = 0`, phase-locking both videos within `≤ 45ms` via gentle `playbackRate` nudging (`±0.12`), and running a **180ms equal-power (`cos`/`sin`) audio crossfade**.
+* **Black flash during fade:** Caused by hiding `.html5-video-container` while fading `#__yt_mac_hybrid_root__`. Fixed by excluding `:not(.html5-video-container)` in the overlay CSS so the phase-locked native video stays painted underneath.
+* **Trusted Types CSP (`require-trusted-types-for 'script'`):** Setting `el.innerHTML = '<svg>...'` throws on `youtube.com`. Fixed by constructing all YouTube SVG icons via `document.createElementNS('http://www.w3.org/2000/svg', ...)`.
+* **Fullscreen / Theater / CC persistence:** Instead of calling `root.requestFullscreen()`, trigger YouTube's native `.ytp-fullscreen-button`, `.ytp-size-button`, and `.ytp-subtitles-button` so `ytd-watch-flexy` stays 100% synchronized before and after handoff.
+* **Memory leak prevention:** Clear `window.__YT_MAC_HYBRID_SEEK__ = null`, explicitly `abort()` / `removeSourceBuffer()` / `endOfStream()` on MSE `SourceBuffer`s, cancel `activeLockTimer` & `activeCrossfadeRaf` on teardown, and evict/cap Rust's `InnerTubeClient` cache to 64 entries.
+
