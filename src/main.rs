@@ -5,11 +5,14 @@
 
 mod blocker;
 mod config;
+mod innertube;
 mod menu;
 mod sponsorblock;
 mod tracker;
 
+use base64::Engine as _;
 use config::AppConfig;
+use innertube::{HybridStreamInfo, InnerTubeClient};
 use muda::MenuEvent;
 use serde::Deserialize;
 use sponsorblock::{SponsorBlockClient, SponsorSegment};
@@ -59,6 +62,14 @@ enum UserEvent {
         video_id: String,
         segments: Vec<SponsorSegment>,
     },
+    HybridStream {
+        video_id: String,
+        stream: Option<HybridStreamInfo>,
+    },
+    HybridChunk {
+        req_id: u64,
+        data_b64: Option<String>,
+    },
     ExitTest,
 }
 
@@ -67,6 +78,15 @@ enum UserEvent {
 enum IpcMessage {
     #[serde(rename = "sponsorblock_fetch")]
     SponsorBlockFetch { video_id: String },
+    #[serde(rename = "hybrid_fetch")]
+    HybridFetch { video_id: String },
+    #[serde(rename = "hybrid_chunk")]
+    HybridChunk {
+        req_id: u64,
+        stream_id: String,
+        start: u64,
+        end: u64,
+    },
     #[serde(rename = "ad_event")]
     AdEvent {
         #[serde(flatten)]
@@ -78,8 +98,12 @@ enum IpcMessage {
 
 fn build_init_config_script(cfg: &AppConfig) -> String {
     format!(
-        "window.__YT_MAC_CONFIG__ = {{ adblockEnabled: {}, sponsorblockEnabled: {}, hideShorts: {}, adTrackingEnabled: {} }};",
-        cfg.adblock_enabled, cfg.sponsorblock_enabled, cfg.hide_shorts, cfg.ad_tracking_enabled
+        "window.__YT_MAC_CONFIG__ = {{ adblockEnabled: {}, sponsorblockEnabled: {}, hideShorts: {}, adTrackingEnabled: {}, hybridPlayerEnabled: {} }};",
+        cfg.adblock_enabled,
+        cfg.sponsorblock_enabled,
+        cfg.hide_shorts,
+        cfg.ad_tracking_enabled,
+        cfg.hybrid_player_enabled
     )
 }
 
@@ -95,6 +119,7 @@ fn main() -> wry::Result<()> {
 
     let runtime = tokio::runtime::Runtime::new().expect("Failed to initialize Tokio runtime");
     let sb_client = SponsorBlockClient::new();
+    let innertube_client = InnerTubeClient::new();
     let ad_tracker = AdTracker::new();
     let app_config = Arc::new(Mutex::new(AppConfig::load()));
 
@@ -173,7 +198,8 @@ fn main() -> wry::Result<()> {
           }}
           {spa_click_js}
           setInterval(() => {{
-            const v = document.querySelector('video.html5-main-video');
+            const hv = document.getElementById('__yt_mac_hybrid_video__');
+            const v = hv || document.querySelector('video.html5-main-video');
             const p = document.querySelector('#movie_player');
             const bodyText = document.body ? document.body.innerText : '';
             const sb = document.querySelector('snackbar-view-model, .snackbarViewModelHost, .snackbarViewModelEngagementBarWrapper, tp-yt-paper-toast[opened], yt-notification-action-renderer');
@@ -187,19 +213,21 @@ fn main() -> wry::Result<()> {
               const parent = match ? match.parentElement : null;
               log('INTERRUPTION_TEXT_SEEN node=' + (match ? match.tagName + '.' + match.className : 'none') + ' parent=' + (parent ? parent.tagName + '.' + parent.className : 'none') + ' text=' + JSON.stringify(match ? match.innerText : ''));
             }}
-            if (!loggedAd && p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))) {{
+            if (!loggedAd && !hv && p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))) {{
               loggedAd = true;
               log('AD_SHOWING classes=' + p.className);
             }}
-            if (!loggedPlay && location.pathname === '/watch' && v && v.currentTime > 0.5 && !(p && p.classList.contains('ad-showing'))) {{
+            if (!loggedPlay && location.pathname === '/watch' && v && v.currentTime > 0.5 && (hv || !(p && p.classList.contains('ad-showing')))) {{
               loggedPlay = true;
-              log('VIDEO_PLAYING currentTime=' + v.currentTime.toFixed(2) + ' duration=' + (v.duration || 0).toFixed(1) + ' muted=' + v.muted);
+              const ha = document.getElementById('__yt_mac_hybrid_audio__');
+              log('VIDEO_PLAYING mode=' + (hv ? 'HYBRID' : 'NATIVE') + ' currentTime=' + v.currentTime.toFixed(2) + ' duration=' + (v.duration || 0).toFixed(1) + ' muted=' + (ha ? ha.muted : v.muted));
             }}
-          }}, 200);
+          }}, 150);
           setTimeout(() => {{
-            const v = document.querySelector('video.html5-main-video');
+            const hv = document.getElementById('__yt_mac_hybrid_video__');
+            const v = hv || document.querySelector('video.html5-main-video');
             const p = document.querySelector('#movie_player');
-            log('FINAL_STATE url=' + location.pathname + ' playing=' + loggedPlay + ' ad=' + loggedAd + ' interrupt=' + loggedInterrupt + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' readyState=' + (v ? v.readyState : -1) + ' playerClass=' + (p ? p.className : 'none'));
+            log('FINAL_STATE mode=' + (hv ? 'HYBRID' : 'NATIVE') + ' url=' + location.pathname + ' playing=' + loggedPlay + ' ad=' + loggedAd + ' interrupt=' + loggedInterrupt + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' readyState=' + (v ? v.readyState : -1));
           }}, {final_ms});
         }})();
         "#,
@@ -213,10 +241,11 @@ fn main() -> wry::Result<()> {
     let init_script = {
         let cfg = app_config.lock().unwrap();
         format!(
-            "{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}",
             build_init_config_script(&cfg),
             blocker::ADBLOCK_SCRIPT,
             blocker::SPONSORBLOCK_SCRIPT,
+            blocker::HYBRID_PLAYER_SCRIPT,
             test_probe_script
         )
     };
@@ -224,6 +253,7 @@ fn main() -> wry::Result<()> {
     let ipc_proxy = proxy.clone();
     let ipc_rt = runtime.handle().clone();
     let ipc_sb = sb_client.clone();
+    let ipc_it = innertube_client.clone();
     let ipc_tracker = ad_tracker.clone();
     let ipc_cfg = Arc::clone(&app_config);
 
@@ -249,6 +279,40 @@ fn main() -> wry::Result<()> {
                     ipc_rt.spawn(async move {
                         let segments = client.fetch_segments(&video_id, &categories).await;
                         let _ = ev_proxy.send_event(UserEvent::SponsorSegments { video_id, segments });
+                    });
+                }
+                Ok(IpcMessage::HybridFetch { video_id }) => {
+                    let enabled = ipc_cfg.lock().unwrap().hybrid_player_enabled;
+                    let ev_proxy = ipc_proxy.clone();
+                    if !enabled {
+                        let _ = ev_proxy.send_event(UserEvent::HybridStream {
+                            video_id,
+                            stream: None,
+                        });
+                        return;
+                    }
+                    let client = ipc_it.clone();
+                    ipc_rt.spawn(async move {
+                        let stream = client.fetch_stream(&video_id).await;
+                        let _ = ev_proxy.send_event(UserEvent::HybridStream { video_id, stream });
+                    });
+                }
+                Ok(IpcMessage::HybridChunk {
+                    req_id,
+                    stream_id,
+                    start,
+                    end,
+                }) => {
+                    let client = ipc_it.clone();
+                    let ev_proxy = ipc_proxy.clone();
+                    ipc_rt.spawn(async move {
+                        let range = format!("bytes={}-{}", start, end);
+                        let data_b64 = client
+                            .fetch_proxied_range(&stream_id, Some(&range))
+                            .await
+                            .filter(|seg| seg.status == 200 || seg.status == 206)
+                            .map(|seg| base64::engine::general_purpose::STANDARD.encode(&seg.body));
+                        let _ = ev_proxy.send_event(UserEvent::HybridChunk { req_id, data_b64 });
                     });
                 }
                 Ok(IpcMessage::AdEvent { payload }) => {
@@ -297,6 +361,31 @@ fn main() -> wry::Result<()> {
                     let _ = webview.evaluate_script(&js);
                 }
             }
+            Event::UserEvent(UserEvent::HybridStream { video_id, stream }) => {
+                if let (Ok(vid_json), Ok(stream_json)) = (
+                    serde_json::to_string(&video_id),
+                    serde_json::to_string(&stream),
+                ) {
+                    let js = format!(
+                        "if (window.__YT_MAC_HYBRID_READY__) {{ window.__YT_MAC_HYBRID_READY__({}, {}); }}",
+                        vid_json, stream_json
+                    );
+                    let _ = webview.evaluate_script(&js);
+                }
+            }
+            Event::UserEvent(UserEvent::HybridChunk { req_id, data_b64 }) => {
+                let js = match data_b64 {
+                    Some(b64) => format!(
+                        "if (window.__YT_MAC_HYBRID_CHUNK__) {{ window.__YT_MAC_HYBRID_CHUNK__({}, \"{}\"); }}",
+                        req_id, b64
+                    ),
+                    None => format!(
+                        "if (window.__YT_MAC_HYBRID_CHUNK__) {{ window.__YT_MAC_HYBRID_CHUNK__({}, null); }}",
+                        req_id
+                    ),
+                };
+                let _ = webview.evaluate_script(&js);
+            }
             Event::UserEvent(UserEvent::Menu(menu_event)) => {
                 let id = menu_event.id();
                 if id == menus.go_home.id() {
@@ -332,6 +421,17 @@ fn main() -> wry::Result<()> {
                     }
                     let _ = webview.evaluate_script(&format!(
                         "window.__YT_MAC_UPDATE_CONFIG__ && window.__YT_MAC_UPDATE_CONFIG__({{ sponsorblockEnabled: {} }});",
+                        enabled
+                    ));
+                } else if id == menus.toggle_hybrid_player.id() {
+                    let enabled = menus.toggle_hybrid_player.is_checked();
+                    {
+                        let mut cfg = app_config.lock().unwrap();
+                        cfg.hybrid_player_enabled = enabled;
+                        let _ = cfg.save();
+                    }
+                    let _ = webview.evaluate_script(&format!(
+                        "window.__YT_MAC_UPDATE_CONFIG__ && window.__YT_MAC_UPDATE_CONFIG__({{ hybridPlayerEnabled: {} }});",
                         enabled
                     ));
                 } else if id == menus.toggle_hide_shorts.id() {

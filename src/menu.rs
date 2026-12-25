@@ -16,6 +16,7 @@ pub struct AppMenus {
     pub reload: MenuItem,
     pub toggle_adblock: CheckMenuItem,
     pub toggle_sponsorblock: CheckMenuItem,
+    pub toggle_hybrid_player: CheckMenuItem,
     pub toggle_hide_shorts: CheckMenuItem,
     pub toggle_ad_tracking: CheckMenuItem,
     pub open_ad_log: MenuItem,
@@ -112,6 +113,12 @@ pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
         config.sponsorblock_enabled,
         None,
     );
+    let toggle_hybrid_player = CheckMenuItem::new(
+        "Chế độ phát siêu tốc không delay (Hybrid Player)",
+        true,
+        config.hybrid_player_enabled,
+        None,
+    );
     let toggle_hide_shorts = CheckMenuItem::new("Ẩn mục Shorts", true, config.hide_shorts, None);
     let toggle_ad_tracking = CheckMenuItem::new(
         "Ghi log quảng cáo / Anti-Adblock",
@@ -124,6 +131,7 @@ pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
     let _ = features_menu.append_items(&[
         &toggle_adblock,
         &toggle_sponsorblock,
+        &toggle_hybrid_player,
         &PredefinedMenuItem::separator(),
         &toggle_hide_shorts,
         &PredefinedMenuItem::separator(),
@@ -154,6 +162,7 @@ pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
         reload,
         toggle_adblock,
         toggle_sponsorblock,
+        toggle_hybrid_player,
         toggle_hide_shorts,
         toggle_ad_tracking,
         open_ad_log,

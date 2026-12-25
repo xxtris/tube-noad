@@ -88,7 +88,9 @@
     if (window.__YT_MAC_IS_AD_ACTIVE__ && window.__YT_MAC_IS_AD_ACTIVE__()) return;
     if (!currentSegments.length) return;
 
-    const video = document.querySelector('video.html5-main-video');
+    const video =
+      (window.__YT_MAC_GET_ACTIVE_VIDEO__ && window.__YT_MAC_GET_ACTIVE_VIDEO__()) ||
+      document.querySelector('video.html5-main-video');
     if (!video || video.paused) return;
 
     const t = video.currentTime;
@@ -97,7 +99,11 @@
       const [start, end] = seg.segment;
       if (t >= start && t < end - 0.35 && lastSkippedUuid !== seg.UUID) {
         lastSkippedUuid = seg.UUID;
-        video.currentTime = end;
+        if (window.__YT_MAC_SEEK_ACTIVE_VIDEO__) {
+          window.__YT_MAC_SEEK_ACTIVE_VIDEO__(end);
+        } else {
+          video.currentTime = end;
+        }
         showToast(`Đã bỏ qua: ${seg.category || 'sponsor'}`);
         break;
       }

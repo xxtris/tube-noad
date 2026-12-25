@@ -17,7 +17,11 @@ Every push to `main` automatically builds and updates the latest macOS and Windo
 
 ## Architecture & How It Works
 
-1. **WebKit Native Layer (`src/blocker.rs` + `assets/content_rules.json`):**
+1. **Hybrid Fast Player + Auto-Fallback (`src/innertube.rs` + `assets/scripts/hybrid_player.js`):**
+   * Keeps YouTube's official Home, Search, Recommendations, Comments, and Google Sign-In UI intact while replacing the video player with a fast single-element **HTML5 MediaSource (MSE) + `sidx`** player backed by Rust's `IOS` InnerTube stream extractor (delivered over IPC — zero CORS/ATS issues, zero 5–10s server-side Web throttling, zero ads).
+   * Supports 1080p/720p/480p/360p quality switching, playback speed, Picture-in-Picture, Fullscreen, keyboard shortcuts (`Space`, `J`/`K`/`L`, `←`/`→`, `M`, `F`), and SponsorBlock.
+   * **Automatic Fallback:** Livestreams, DRM/members-only videos, or any extraction/media error seamlessly fall back to YouTube's native `#movie_player` (with AdBlock active), and users can toggle Hybrid Player on/off anytime from the **AdBlock** menu or the player's **Native** button.
+2. **WebKit Native Layer (`src/blocker.rs` + `assets/content_rules.json`):**
    * Loads a native `WKContentRuleList` into `WKUserContentController` on macOS for fast cosmetic banner/ad-slot hiding and enables native element Fullscreen.
    * Intentionally avoids hard network-level domain blocking in `WKContentRuleList` to prevent triggering YouTube's `onerror` anti-adblock bait probes.
 2. **JSON Pruning & Anti-Adblock Evasion (`assets/scripts/adblock_inject.js`):**

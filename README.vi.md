@@ -17,7 +17,11 @@ Mọi bản build mới từ GitHub Actions đều được tự động cập n
 
 ## Kiến trúc & Cơ chế hoạt động
 
-1. **Tầng WebKit Native (`src/blocker.rs` + `assets/content_rules.json`):**
+1. **Hybrid Fast Player + Tự động Fallback (`src/innertube.rs` + `assets/scripts/hybrid_player.js`):**
+   * Giữ nguyên Trang chủ, Tìm kiếm, Đề xuất, Bình luận và Đăng nhập Google của YouTube, đồng thời thay trình phát video bằng trình phát **HTML5 MediaSource (MSE) + `sidx`** (1 thẻ `<video>` duy nhất) nhận luồng trực tiếp từ Rust `IOS` InnerTube qua IPC — **không dính phạt delay 5–10 giây của YouTube Web, không quảng cáo, không lỗi CORS/ATS**.
+   * Hỗ trợ đầy đủ chọn chất lượng (1080p/720p/480p/360p), tốc độ phát, Picture-in-Picture, Fullscreen, phím tắt (`Space`, `J`/`K`/`L`, `←`/`→`, `M`, `F`) và SponsorBlock.
+   * **Tự động Fallback:** Livestream, video DRM/hội viên hoặc bất kỳ lỗi trích xuất nào sẽ lập tức chuyển mượt về trình phát YouTube gốc (`#movie_player` đã có AdBlock), kèm nút **Native** ngay trên trình phát và công tắc bật/tắt trong menu **AdBlock**.
+2. **Tầng WebKit Native (`src/blocker.rs` + `assets/content_rules.json`):**
    * Nạp `WKContentRuleList` trực tiếp vào `WKUserContentController` trên macOS để ẩn banner, thẻ tài trợ và bật chế độ Fullscreen gốc.
    * Không chặn cứng tên miền mạng ở tầng WebKit để tránh kích hoạt bẫy `onerror` Anti-Adblock của YouTube.
 2. **Tầng Lọc JSON & Chống Anti-Adblock (`assets/scripts/adblock_inject.js`):**

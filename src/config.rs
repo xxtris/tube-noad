@@ -13,6 +13,8 @@ pub struct AppConfig {
     pub hide_shorts: bool,
     #[serde(default = "default_true")]
     pub ad_tracking_enabled: bool,
+    #[serde(default = "default_true")]
+    pub hybrid_player_enabled: bool,
     pub sponsorblock_categories: Vec<String>,
 }
 
@@ -23,6 +25,7 @@ impl Default for AppConfig {
             sponsorblock_enabled: true,
             hide_shorts: false,
             ad_tracking_enabled: true,
+            hybrid_player_enabled: true,
             sponsorblock_categories: vec![
                 "sponsor".to_string(),
                 "selfpromo".to_string(),
