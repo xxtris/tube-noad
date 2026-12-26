@@ -111,8 +111,11 @@ impl AdTracker {
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let _ = std::process::Command::new("cmd")
-                .args(["/C", "start", "", &self.log_path.to_string_lossy()])
+            let _ = std::process::Command::new("rundll32")
+                .args([
+                    "url.dll,FileProtocolHandler",
+                    &self.log_path.to_string_lossy(),
+                ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn();
         }

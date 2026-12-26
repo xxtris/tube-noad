@@ -274,6 +274,7 @@ impl SubtitleEngine {
     /// Run full Viewer-First subtitle extraction & progressive translation,
     /// calling `emit` for each incremental update.
     /// If `allow_stt` is true and no YouTube CC exists, falls back to Tier 3 Offline Whisper STT.
+    #[allow(clippy::too_many_arguments)]
     pub async fn run_job<F>(
         &self,
         video_id: String,
@@ -561,7 +562,7 @@ impl SubtitleEngine {
                 return;
             }
 
-            for (idx, tr_opt) in batch_indices.into_iter().zip(translated_batch.into_iter()) {
+            for (idx, tr_opt) in batch_indices.into_iter().zip(translated_batch) {
                 if !translated_flags[idx] {
                     translated_flags[idx] = true;
                     translated_count += 1;
@@ -636,9 +637,10 @@ impl SubtitleEngine {
             .cloned()
             .unwrap_or_default();
 
-        let pcm: Vec<f32> = pcm_i16_bytes
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+        let (pcm_chunks, _) = pcm_i16_bytes.as_chunks::<2>();
+        let pcm: Vec<f32> = pcm_chunks
+            .iter()
+            .map(|b| i16::from_le_bytes(*b) as f32 / 32768.0)
             .collect();
 
         if pcm.len() < 8_000 {
@@ -721,7 +723,7 @@ impl SubtitleEngine {
                 let translations = self
                     .translate_batch_multi(&originals, src_lang_str, &target_lang)
                     .await;
-                for (rc, tr_opt) in raw_window_cues.into_iter().zip(translations.into_iter()) {
+                for (rc, tr_opt) in raw_window_cues.into_iter().zip(translations) {
                     new_translated.push(TranslatedCue {
                         index: 0,
                         start_sec: rc.start_sec,

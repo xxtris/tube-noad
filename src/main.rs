@@ -66,11 +66,12 @@ fn set_macos_dock_icon() {
 
 const YOUTUBE_URL: &str = "https://www.youtube.com";
 
+// macOS WKWebView omits "Version/18.0 Safari/605.1.15" by default, which breaks Google Sign-In.
+// On Windows, WebView2 already sends a genuine, always-up-to-date Evergreen Edge User-Agent
+// that matches its Sec-CH-UA Client Hints & BotGuard — overriding it with a hardcoded Chrome
+// version triggers YouTube's "Something went wrong. Refresh or try again later." error.
 #[cfg(target_os = "macos")]
-const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
-
-#[cfg(not(target_os = "macos"))]
-const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const MACOS_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
 #[derive(Debug)]
 enum UserEvent {
@@ -432,9 +433,11 @@ fn main() -> wry::Result<()> {
     #[cfg(not(target_os = "windows"))]
     let webview_builder = WebViewBuilder::new();
 
+    #[cfg(target_os = "macos")]
+    let webview_builder = webview_builder.with_user_agent(MACOS_USER_AGENT);
+
     let webview = webview_builder
         .with_url(&initial_url)
-        .with_user_agent(DEFAULT_USER_AGENT)
         .with_initialization_script(&init_script)
         .with_autoplay(true)
         .with_devtools(cfg!(debug_assertions))
@@ -627,8 +630,10 @@ fn main() -> wry::Result<()> {
                     let safe_name: String = filename
                         .chars()
                         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
-                        .collect();
-                    let final_name = if safe_name.is_empty() {
+                        .collect::<String>()
+                        .trim_start_matches('.')
+                        .replace("..", ".");
+                    let final_name = if safe_name.is_empty() || safe_name == "." {
                         "tubenoad_subtitles.srt".to_string()
                     } else {
                         safe_name

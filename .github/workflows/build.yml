@@ -12,8 +12,24 @@ permissions:
   contents: write
 
 jobs:
+  security-audit:
+    name: Security Audit (CVE Check)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Check Rust dependencies for CVEs (RustSec)
+        run: cargo audit
+
   build-macos:
     name: Build macOS (Apple Silicon)
+    needs: [security-audit]
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -42,6 +58,7 @@ jobs:
 
   build-windows:
     name: Build Windows (x64)
+    needs: [security-audit]
     runs-on: windows-latest
     steps:
       - name: Checkout repository

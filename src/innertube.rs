@@ -364,7 +364,7 @@ pub fn parse_innertube_response(
     if video_tracks.is_empty() {
         return None;
     }
-    video_tracks.sort_by(|a, b| b.height.cmp(&a.height));
+    video_tracks.sort_by_key(|a| std::cmp::Reverse(a.height));
 
     let mut caption_tracks = Vec::new();
     if let Some(tracks) = data
