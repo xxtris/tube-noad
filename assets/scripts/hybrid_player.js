@@ -745,7 +745,7 @@
     const vietsubBtn = document.createElement('button');
     vietsubBtn.id = '__yt_mac_hybrid_vs_btn__';
     vietsubBtn.className = '__yt_mac_icon_btn__';
-    vietsubBtn.title = 'Vietsub Subtitle';
+    vietsubBtn.title = 'Phụ đề dịch';
     const vsPill = document.createElement('span');
     vsPill.className = '__yt_mac_vs_pill__';
     if (typeof window.__YT_MAC_MAKE_VIETSUB_ICON__ === 'function') {
@@ -872,6 +872,7 @@
 
     // MSE pipeline state
     const ms = new MediaSource();
+    ms.__ytMacHybridMs = true;
     objectUrl = URL.createObjectURL(ms);
     video.src = objectUrl;
 

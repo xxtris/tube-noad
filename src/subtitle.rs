@@ -1,3 +1,5 @@
+use crate::innertube::InnerTubeClient;
+use crate::stt::WhisperSttEngine;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -17,7 +19,7 @@ const MAX_SENTENCE_DURATION_SEC: f64 = 5.5;
 const MAX_GAP_SEC: f64 = 1.2;
 const MAX_MEM_CACHE: usize = 16;
 const MAX_DISK_CACHE_FILES: usize = 100;
-const SUBTITLE_CACHE_VERSION: u8 = 5;
+const SUBTITLE_CACHE_VERSION: u8 = 8;
 const GTX_SEP: &str = "\n===999===\n";
 const DESKTOP_UA: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -39,14 +41,29 @@ pub struct TranslatedCue {
     pub translated: String,
 }
 
+fn default_target_lang_vi() -> String {
+    "vi".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AvailableCaptionTrack {
+    pub code: String,
+    pub label: String,
+    pub is_asr: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubtitleUpdatePayload {
     #[serde(default)]
     pub cache_version: u8,
     pub video_id: String,
+    #[serde(default = "default_target_lang_vi")]
+    pub target_lang: String,
     pub status: String, // "loading" | "translating" | "ready" | "no_captions" | "error"
     pub message: String,
     pub source_lang: String,
+    #[serde(default)]
+    pub available_tracks: Vec<AvailableCaptionTrack>,
     pub total_cues: usize,
     pub translated_count: usize,
     pub cues: Vec<TranslatedCue>,
@@ -55,6 +72,7 @@ pub struct SubtitleUpdatePayload {
 #[derive(Debug, Clone)]
 pub struct CaptionTrackMeta {
     pub lang: String,
+    pub name: String,
     pub base_url: String,
     pub is_asr: bool,
 }
@@ -72,7 +90,11 @@ struct BingSession {
 #[derive(Clone)]
 pub struct SubtitleEngine {
     http: reqwest::Client,
+    #[allow(dead_code)]
+    innertube: InnerTubeClient,
+    stt: WhisperSttEngine,
     mem_cache: Arc<RwLock<HashMap<String, SubtitleUpdatePayload>>>,
+    stt_cues_by_video: Arc<RwLock<HashMap<String, Vec<TranslatedCue>>>>,
     bing_session: Arc<RwLock<Option<BingSession>>>,
     cache_dir: PathBuf,
     active_job_id: Arc<AtomicU64>,
@@ -80,7 +102,7 @@ pub struct SubtitleEngine {
 }
 
 impl SubtitleEngine {
-    pub fn new() -> Self {
+    pub fn new(innertube: InnerTubeClient) -> Self {
         let http = reqwest::Client::builder()
             .user_agent(IOS_USER_AGENT)
             .timeout(Duration::from_secs(12))
@@ -92,12 +114,19 @@ impl SubtitleEngine {
 
         Self {
             http,
+            innertube,
+            stt: WhisperSttEngine::new(),
             mem_cache: Arc::new(RwLock::new(HashMap::new())),
+            stt_cues_by_video: Arc::new(RwLock::new(HashMap::new())),
             bing_session: Arc::new(RwLock::new(None)),
             cache_dir,
             active_job_id: Arc::new(AtomicU64::new(0)),
             priority_time_ms: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub async fn unload_stt_now(&self) {
+        self.stt.unload_now().await;
     }
 
     pub fn update_playback_cursor(&self, sec: f64) {
@@ -117,6 +146,7 @@ impl SubtitleEngine {
 
     pub async fn clear_cache(&self) {
         self.mem_cache.write().await.clear();
+        self.stt_cues_by_video.write().await.clear();
         if self.cache_dir.exists() {
             let _ = fs::remove_dir_all(&self.cache_dir);
         }
@@ -141,19 +171,53 @@ impl SubtitleEngine {
         }
     }
 
-    fn cache_file_path(&self, video_id: &str) -> PathBuf {
-        let safe: String = video_id
+    fn cache_key(video_id: &str, source_override: Option<&str>, target_lang: &str) -> String {
+        let src = source_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "auto");
+        match src {
+            Some(s) => format!("{}:{}:{}", video_id, s.to_ascii_lowercase(), normalize_lang(target_lang)),
+            None => format!("{}:{}", video_id, normalize_lang(target_lang)),
+        }
+    }
+
+    fn cache_file_path(&self, video_id: &str, source_override: Option<&str>, target_lang: &str) -> PathBuf {
+        let safe_vid: String = video_id
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
             .collect();
-        self.cache_dir.join(format!("{}.json", safe))
+        let safe_lang: String = normalize_lang(target_lang)
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        let src = source_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "auto");
+        match src {
+            Some(s) => {
+                let safe_src: String = s
+                    .chars()
+                    .map(|c| if c == ':' { '_' } else { c })
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                    .collect();
+                self.cache_dir
+                    .join(format!("{}_{}_{}.json", safe_vid, safe_src, safe_lang))
+            }
+            None => self.cache_dir.join(format!("{}_{}.json", safe_vid, safe_lang)),
+        }
     }
 
-    async fn load_cached(&self, video_id: &str) -> Option<SubtitleUpdatePayload> {
-        if let Some(hit) = self.mem_cache.read().await.get(video_id) {
+    async fn load_cached(
+        &self,
+        video_id: &str,
+        source_override: Option<&str>,
+        target_lang: &str,
+    ) -> Option<SubtitleUpdatePayload> {
+        let key = Self::cache_key(video_id, source_override, target_lang);
+        if let Some(hit) = self.mem_cache.read().await.get(&key) {
             return Some(hit.clone());
         }
-        let path = self.cache_file_path(video_id);
+        let path = self.cache_file_path(video_id, source_override, target_lang);
         let data = fs::read_to_string(&path).ok()?;
         let parsed: SubtitleUpdatePayload = serde_json::from_str(&data).ok()?;
         if parsed.cache_version == SUBTITLE_CACHE_VERSION
@@ -164,19 +228,20 @@ impl SubtitleEngine {
             if guard.len() >= MAX_MEM_CACHE {
                 guard.clear();
             }
-            guard.insert(video_id.to_string(), parsed.clone());
+            guard.insert(key, parsed.clone());
             return Some(parsed);
         }
         None
     }
 
-    async fn save_cached(&self, payload: &SubtitleUpdatePayload) {
+    async fn save_cached(&self, payload: &SubtitleUpdatePayload, source_override: Option<&str>) {
+        let key = Self::cache_key(&payload.video_id, source_override, &payload.target_lang);
         {
             let mut guard = self.mem_cache.write().await;
             if guard.len() >= MAX_MEM_CACHE {
                 guard.clear();
             }
-            guard.insert(payload.video_id.clone(), payload.clone());
+            guard.insert(key, payload.clone());
         }
         if fs::create_dir_all(&self.cache_dir).is_ok() {
             // Prune oldest cache files if over limit
@@ -198,27 +263,45 @@ impl SubtitleEngine {
                 }
             }
             if let Ok(json_str) = serde_json::to_string(payload) {
-                let _ = fs::write(self.cache_file_path(&payload.video_id), json_str);
+                let _ = fs::write(
+                    self.cache_file_path(&payload.video_id, source_override, &payload.target_lang),
+                    json_str,
+                );
             }
         }
     }
 
     /// Run full Viewer-First subtitle extraction & progressive translation,
     /// calling `emit` for each incremental update.
+    /// If `allow_stt` is true and no YouTube CC exists, falls back to Tier 3 Offline Whisper STT.
     pub async fn run_job<F>(
         &self,
         video_id: String,
         start_sec: f64,
+        target_lang: String,
+        source_lang_override: Option<String>,
         fallback_cues: Option<Vec<RawCaptionCue>>,
         fallback_lang: Option<String>,
+        allow_stt: bool,
         emit: F,
     ) where
-        F: Fn(SubtitleUpdatePayload) + Send + Sync,
+        F: Fn(SubtitleUpdatePayload) + Send + Sync + Clone + 'static,
     {
         let job_id = self.next_job_id();
+        let target_lang = if target_lang.trim().is_empty() {
+            "vi".to_string()
+        } else {
+            target_lang.trim().to_string()
+        };
+        let normalized_override: Option<String> = source_lang_override
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s != "auto");
 
         // 1. Instant 0ms cache hit
-        if let Some(cached) = self.load_cached(&video_id).await {
+        if let Some(cached) = self
+            .load_cached(&video_id, normalized_override.as_deref(), &target_lang)
+            .await
+        {
             if self.is_job_current(job_id) {
                 emit(cached);
             }
@@ -228,45 +311,87 @@ impl SubtitleEngine {
         emit(SubtitleUpdatePayload {
             cache_version: SUBTITLE_CACHE_VERSION,
             video_id: video_id.clone(),
+            target_lang: target_lang.clone(),
             status: "loading".to_string(),
             message: "Đang tải phụ đề YouTube...".to_string(),
             source_lang: String::new(),
+            available_tracks: Vec::new(),
             total_cues: 0,
             translated_count: 0,
             cues: Vec::new(),
         });
 
-        // 2. Fetch raw cues via Tier 1 (Rust IOS InnerTube: original + YouTube native tlang=vi in parallel!)
+        // 2. Fetch raw cues via Tier 1 (Rust IOS InnerTube: original + YouTube native tlang=<target> in parallel!)
         // or Tier 2 (WebView fallback)
-        let fetched = self.fetch_captions_via_ios(&video_id).await;
-        let (source_lang, raw_cues, yt_vi_cues, already_vietnamese) = match fetched {
-            Some((lang, cues, vi_cues)) if !cues.is_empty() => {
-                let is_vi = lang.to_lowercase().starts_with("vi");
-                (lang, cues, vi_cues, is_vi)
-            }
-            _ => match fallback_cues {
-                Some(cues) if !cues.is_empty() => {
-                    let lang = fallback_lang.unwrap_or_else(|| "auto".to_string());
-                    let is_vi = lang.to_lowercase().starts_with("vi");
-                    (lang, cues, None, is_vi)
-                }
-                _ => {
-                    if self.is_job_current(job_id) {
-                        emit(SubtitleUpdatePayload {
-                            cache_version: SUBTITLE_CACHE_VERSION,
-                            video_id,
-                            status: "no_captions".to_string(),
-                            message: "Video này không có phụ đề CC trên YouTube (Whisper offline sẽ bổ sung ở Phase 2).".to_string(),
-                            source_lang: String::new(),
-                            total_cues: 0,
-                            translated_count: 0,
-                            cues: Vec::new(),
-                        });
-                    }
-                    return;
-                }
-            },
+        let fetched = if allow_stt && fallback_cues.is_none() {
+            None
+        } else {
+            self.fetch_captions_via_ios(&video_id, &target_lang, normalized_override.as_deref())
+                .await
         };
+        let (source_lang, raw_cues, yt_translated_cues, available_tracks, already_target_lang) =
+            match fetched {
+                Some((lang, cues, tr_cues, avail)) if !cues.is_empty() => {
+                    let is_same = same_language(&lang, &target_lang);
+                    (lang, cues, tr_cues, avail, is_same)
+                }
+                _ => match fallback_cues {
+                    Some(cues) if !cues.is_empty() => {
+                        let lang = fallback_lang.unwrap_or_else(|| "auto".to_string());
+                        let is_same = same_language(&lang, &target_lang);
+                        (lang, cues, None, Vec::new(), is_same)
+                    }
+                    _ => {
+                        if allow_stt {
+                            // Signal WebView to stream rolling MSE audio windows from native #movie_player
+                            // (unlimited duration, zero HTTP 403, zero extra bandwidth!)
+                            let stt_key = Self::cache_key(&video_id, None, &target_lang);
+                            let existing = self
+                                .stt_cues_by_video
+                                .read()
+                                .await
+                                .get(&stt_key)
+                                .cloned()
+                                .unwrap_or_default();
+                            let count = existing.len();
+                            if self.is_job_current(job_id) {
+                                emit(SubtitleUpdatePayload {
+                                    cache_version: SUBTITLE_CACHE_VERSION,
+                                    video_id,
+                                    target_lang,
+                                    status: "stt_rolling".to_string(),
+                                    message: if count > 0 {
+                                        format!("Đang dịch live ({count} câu)...")
+                                    } else {
+                                        "Không có CC — đang dịch live toàn video...".to_string()
+                                    },
+                                    source_lang: "auto".to_string(),
+                                    available_tracks: Vec::new(),
+                                    total_cues: count,
+                                    translated_count: count,
+                                    cues: existing,
+                                });
+                            }
+                            return;
+                        }
+                        if self.is_job_current(job_id) {
+                            emit(SubtitleUpdatePayload {
+                                cache_version: SUBTITLE_CACHE_VERSION,
+                                video_id,
+                                target_lang,
+                                status: "no_captions".to_string(),
+                                message: "Video không có CC, đang thử kiểm tra trình phát...".to_string(),
+                                source_lang: String::new(),
+                                available_tracks: Vec::new(),
+                                total_cues: 0,
+                                translated_count: 0,
+                                cues: Vec::new(),
+                            });
+                        }
+                        return;
+                    }
+                },
+            };
 
         if !self.is_job_current(job_id) {
             return;
@@ -279,8 +404,8 @@ impl SubtitleEngine {
             return;
         }
 
-        // If already Vietnamese, no translation needed — return immediately & cache
-        if already_vietnamese {
+        // If source and target language are the same, no translation needed — return immediately & cache
+        if already_target_lang {
             let cues: Vec<TranslatedCue> = merged
                 .into_iter()
                 .enumerate()
@@ -295,38 +420,44 @@ impl SubtitleEngine {
             let payload = SubtitleUpdatePayload {
                 cache_version: SUBTITLE_CACHE_VERSION,
                 video_id,
+                target_lang,
                 status: "ready".to_string(),
-                message: format!("Phụ đề tiếng Việt gốc ({total} câu)"),
+                message: format!("Phụ đề gốc cùng ngôn ngữ đích ({total} câu — không cần dịch)"),
                 source_lang,
+                available_tracks,
                 total_cues: total,
                 translated_count: total,
                 cues,
             };
-            self.save_cached(&payload).await;
+            self.save_cached(&payload, normalized_override.as_deref())
+                .await;
             if self.is_job_current(job_id) {
                 emit(payload);
             }
             return;
         }
 
-        // Fast Path: YouTube's own native Vietnamese translation (manual vi track or &tlang=vi)
-        // Translates the ENTIRE video in 1 request (~300ms) with ZERO Google Translate 429 rate limits!
-        if let Some(vi_cues) = yt_vi_cues {
-            if !vi_cues.is_empty() {
-                let aligned = align_translated_cues_by_time(&merged, &vi_cues);
+        // Fast Path: YouTube's own native translation (manual target track or &tlang=<target_lang>)
+        // Translates the ENTIRE video in 1 request (~300ms) with ZERO external translation cost!
+        if let Some(tr_cues) = yt_translated_cues {
+            if !tr_cues.is_empty() {
+                let aligned = align_translated_cues_by_time(&merged, &tr_cues);
                 let translated_ready = aligned.iter().filter(|c| !c.translated.is_empty()).count();
                 if translated_ready > 0 {
                     let payload = SubtitleUpdatePayload {
                         cache_version: SUBTITLE_CACHE_VERSION,
                         video_id,
+                        target_lang,
                         status: "ready".to_string(),
-                        message: format!("Hoàn tất Vietsub ({total} câu)"),
+                        message: format!("Hoàn tất dịch ({total} câu)"),
                         source_lang,
+                        available_tracks,
                         total_cues: total,
                         translated_count: total,
                         cues: aligned,
                     };
-                    self.save_cached(&payload).await;
+                    self.save_cached(&payload, normalized_override.as_deref())
+                        .await;
                     if self.is_job_current(job_id) {
                         emit(payload);
                     }
@@ -336,7 +467,7 @@ impl SubtitleEngine {
         }
 
         // Initialize cue slots with empty translations and emit immediately so
-        // Original subtitles & Sidebar appear right away (~0.3s) while Vietsub streams in!
+        // Original subtitles & Sidebar appear right away (~0.3s) while translations stream in!
         let mut all_cues: Vec<TranslatedCue> = merged
             .iter()
             .enumerate()
@@ -354,9 +485,11 @@ impl SubtitleEngine {
         emit(SubtitleUpdatePayload {
             cache_version: SUBTITLE_CACHE_VERSION,
             video_id: video_id.clone(),
+            target_lang: target_lang.clone(),
             status: "translating".to_string(),
             message: format!("Đang dịch 0/{total} câu..."),
             source_lang: source_lang.clone(),
+            available_tracks: available_tracks.clone(),
             total_cues: total,
             translated_count: 0,
             cues: all_cues.clone(),
@@ -421,7 +554,9 @@ impl SubtitleEngine {
                 .map(|&idx| all_cues[idx].original.clone())
                 .collect();
 
-            let translated_batch = self.translate_batch_multi(&originals, &source_lang).await;
+            let translated_batch = self
+                .translate_batch_multi(&originals, &source_lang, &target_lang)
+                .await;
             if !self.is_job_current(job_id) {
                 return;
             }
@@ -443,6 +578,7 @@ impl SubtitleEngine {
             let payload = SubtitleUpdatePayload {
                 cache_version: SUBTITLE_CACHE_VERSION,
                 video_id: video_id.clone(),
+                target_lang: target_lang.clone(),
                 status: if is_done {
                     "ready".to_string()
                 } else {
@@ -450,7 +586,7 @@ impl SubtitleEngine {
                 },
                 message: if is_done {
                     if succeeded_count > 0 {
-                        format!("Hoàn tất Vietsub ({total} câu)")
+                        format!("Hoàn tất dịch ({total} câu)")
                     } else {
                         "Không thể kết nối dịch vụ dịch (đang hiển thị phụ đề gốc)".to_string()
                     }
@@ -458,6 +594,7 @@ impl SubtitleEngine {
                     format!("Đang dịch {translated_count}/{total} câu...")
                 },
                 source_lang: source_lang.clone(),
+                available_tracks: available_tracks.clone(),
                 total_cues: total,
                 translated_count,
                 cues: all_cues.clone(),
@@ -465,16 +602,198 @@ impl SubtitleEngine {
 
             // Only persist to disk cache if translation actually succeeded
             if is_done && succeeded_count * 2 >= total {
-                self.save_cached(&payload).await;
+                self.save_cached(&payload, normalized_override.as_deref())
+                    .await;
             }
             emit(payload);
         }
     }
 
+    /// Tier 3 Rolling MSE Whisper STT: transcribes a single ~10-20s 16 kHz mono Int16 PCM window
+    /// decoded from YouTube's native #movie_player MSE buffer (WebM/Opus OR MP4/AAC, unlimited duration!).
+    pub async fn process_mse_stt_window<F>(
+        &self,
+        video_id: String,
+        window_start_sec: f64,
+        target_lang: String,
+        pcm_i16_bytes: Vec<u8>,
+        emit: F,
+    ) where
+        F: Fn(SubtitleUpdatePayload) + Send + Sync + Clone + 'static,
+    {
+        let target_lang = if target_lang.trim().is_empty() {
+            "vi".to_string()
+        } else {
+            target_lang.trim().to_string()
+        };
+        let stt_key = Self::cache_key(&video_id, None, &target_lang);
+
+        let existing_snapshot = self
+            .stt_cues_by_video
+            .read()
+            .await
+            .get(&stt_key)
+            .cloned()
+            .unwrap_or_default();
+
+        let pcm: Vec<f32> = pcm_i16_bytes
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+            .collect();
+
+        if pcm.len() < 8_000 {
+            emit(SubtitleUpdatePayload {
+                cache_version: SUBTITLE_CACHE_VERSION,
+                video_id,
+                target_lang,
+                status: "stt_rolling".to_string(),
+                message: format!("Đang dịch live ({} câu)...", existing_snapshot.len()),
+                source_lang: "auto".to_string(),
+                available_tracks: Vec::new(),
+                total_cues: existing_snapshot.len(),
+                translated_count: existing_snapshot.len(),
+                cues: existing_snapshot,
+            });
+            return;
+        }
+
+        let emit_prog = emit.clone();
+        let vid_prog = video_id.clone();
+        let tl_prog = target_lang.clone();
+        let snap_prog = existing_snapshot.clone();
+        let (detected_lang, raw_window_cues) = match self
+            .stt
+            .transcribe_pcm_window(pcm, window_start_sec, move |msg| {
+                emit_prog(SubtitleUpdatePayload {
+                    cache_version: SUBTITLE_CACHE_VERSION,
+                    video_id: vid_prog.clone(),
+                    target_lang: tl_prog.clone(),
+                    status: "stt_downloading".to_string(),
+                    message: msg,
+                    source_lang: "auto".to_string(),
+                    available_tracks: Vec::new(),
+                    total_cues: snap_prog.len(),
+                    translated_count: snap_prog.len(),
+                    cues: snap_prog.clone(),
+                });
+            })
+            .await
+        {
+            Ok(c) => c,
+            Err(err_msg) => {
+                emit(SubtitleUpdatePayload {
+                    cache_version: SUBTITLE_CACHE_VERSION,
+                    video_id,
+                    target_lang,
+                    status: "error".to_string(),
+                    message: err_msg,
+                    source_lang: "auto".to_string(),
+                    available_tracks: Vec::new(),
+                    total_cues: existing_snapshot.len(),
+                    translated_count: existing_snapshot.len(),
+                    cues: existing_snapshot,
+                });
+                return;
+            }
+        };
+
+        let src_lang_str = detected_lang.as_deref().unwrap_or("auto");
+        let skip_translation = detected_lang
+            .as_deref()
+            .map(|l| same_language(l, &target_lang))
+            .unwrap_or(false);
+
+        let mut new_translated: Vec<TranslatedCue> = Vec::new();
+        if !raw_window_cues.is_empty() {
+            if skip_translation {
+                for rc in raw_window_cues {
+                    new_translated.push(TranslatedCue {
+                        index: 0,
+                        start_sec: rc.start_sec,
+                        end_sec: rc.end_sec,
+                        original: rc.text.clone(),
+                        translated: rc.text,
+                    });
+                }
+            } else {
+                let originals: Vec<String> =
+                    raw_window_cues.iter().map(|c| c.text.clone()).collect();
+                let translations = self
+                    .translate_batch_multi(&originals, src_lang_str, &target_lang)
+                    .await;
+                for (rc, tr_opt) in raw_window_cues.into_iter().zip(translations.into_iter()) {
+                    new_translated.push(TranslatedCue {
+                        index: 0,
+                        start_sec: rc.start_sec,
+                        end_sec: rc.end_sec,
+                        original: rc.text.clone(),
+                        translated: tr_opt.unwrap_or(rc.text),
+                    });
+                }
+            }
+        }
+
+        let merged_cues = {
+            let mut guard = self.stt_cues_by_video.write().await;
+            if guard.len() >= 4 && !guard.contains_key(&stt_key) {
+                guard.clear();
+            }
+            let list = guard.entry(stt_key).or_default();
+            for nc in new_translated {
+                if let Some(existing) = list
+                    .iter_mut()
+                    .find(|old| (old.start_sec - nc.start_sec).abs() < 1.0)
+                {
+                    // Prefer the longer/more complete sentence from the 1.5s overlap window
+                    if nc.original.len() > existing.original.len() {
+                        *existing = nc;
+                    }
+                } else {
+                    list.push(nc);
+                }
+            }
+            list.sort_by(|a, b| {
+                a.start_sec
+                    .partial_cmp(&b.start_sec)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            for (i, c) in list.iter_mut().enumerate() {
+                c.index = i;
+            }
+            list.clone()
+        };
+
+        let count = merged_cues.len();
+        let status_msg = if skip_translation {
+            format!("Đang nhận dạng gốc ({count} câu — cùng ngôn ngữ đích)...")
+        } else {
+            format!("Đang dịch live ({count} câu) — đang nghe tiếp...")
+        };
+        emit(SubtitleUpdatePayload {
+            cache_version: SUBTITLE_CACHE_VERSION,
+            video_id,
+            target_lang,
+            status: "stt_rolling".to_string(),
+            message: status_msg,
+            source_lang: src_lang_str.to_string(),
+            available_tracks: Vec::new(),
+            total_cues: count,
+            translated_count: count,
+            cues: merged_cues,
+        });
+    }
+
     async fn fetch_captions_via_ios(
         &self,
         video_id: &str,
-    ) -> Option<(String, Vec<RawCaptionCue>, Option<Vec<RawCaptionCue>>)> {
+        target_lang: &str,
+        source_lang_override: Option<&str>,
+    ) -> Option<(
+        String,
+        Vec<RawCaptionCue>,
+        Option<Vec<RawCaptionCue>>,
+        Vec<AvailableCaptionTrack>,
+    )> {
         let body = json!({
             "videoId": video_id,
             "context": {
@@ -509,39 +828,75 @@ impl SubtitleEngine {
         }
         let val: serde_json::Value = resp.json().await.ok()?;
         let tracks = extract_caption_tracks(&val);
+        let available_tracks: Vec<AvailableCaptionTrack> = tracks
+            .iter()
+            .map(|t| AvailableCaptionTrack {
+                code: if t.is_asr {
+                    format!("asr:{}", t.lang)
+                } else {
+                    t.lang.clone()
+                },
+                label: if t.name.is_empty() {
+                    if t.is_asr {
+                        format!("{} (Auto)", t.lang)
+                    } else {
+                        t.lang.clone()
+                    }
+                } else {
+                    t.name.clone()
+                },
+                is_asr: t.is_asr,
+            })
+            .collect();
+
         let original_lang = detect_original_spoken_language(&val, &tracks);
-        let selected = select_best_caption_track(&tracks, &original_lang)?;
+        let selected = if let Some(ov) = source_lang_override {
+            if let Some(asr_lang) = ov.strip_prefix("asr:") {
+                tracks
+                    .iter()
+                    .find(|t| t.is_asr && t.lang.eq_ignore_ascii_case(asr_lang))
+                    .or_else(|| select_best_caption_track(&tracks, &original_lang))?
+            } else {
+                tracks
+                    .iter()
+                    .find(|t| !t.is_asr && t.lang.eq_ignore_ascii_case(ov))
+                    .or_else(|| tracks.iter().find(|t| t.lang.eq_ignore_ascii_case(ov)))
+                    .or_else(|| select_best_caption_track(&tracks, &original_lang))?
+            }
+        } else {
+            select_best_caption_track(&tracks, &original_lang)?
+        };
 
         let orig_url = ensure_json3_url(&selected.base_url);
 
-        // Fetch YouTube's native Vietnamese translation in parallel:
-        // Prefer human-written Vietnamese manual track if available; otherwise use YouTube's &tlang=vi
-        // on the exact same source track (100% timestamp-aligned, 1 request, zero GTX 429 rate-limits!).
-        let vi_url = if selected.lang.to_lowercase().starts_with("vi") {
+        // Fetch YouTube's native translation in parallel:
+        // Skip if source & target are the same; prefer human-written target track if available;
+        // otherwise use YouTube's built-in auto-translate (&tlang=<target_lang>) — 1 request, $0 cost!
+        let tr_url = if same_language(&selected.lang, target_lang) {
             None
-        } else if let Some(manual_vi) = tracks
+        } else if let Some(manual_target) = tracks
             .iter()
-            .find(|t| !t.is_asr && t.lang.to_lowercase().starts_with("vi"))
+            .find(|t| !t.is_asr && same_language(&t.lang, target_lang))
         {
-            Some(ensure_json3_url(&manual_vi.base_url))
+            Some(ensure_json3_url(&manual_target.base_url))
         } else {
-            Some(format!("{}&tlang=vi", orig_url))
+            Some(format!("{}&tlang={}", orig_url, youtube_tlang_code(target_lang)))
         };
 
         let orig_fut = self.fetch_json3_cues(&orig_url);
-        let vi_fut = async {
-            match &vi_url {
+        let tr_fut = async {
+            match &tr_url {
                 Some(u) => self.fetch_json3_cues(u).await,
                 None => None,
             }
         };
 
-        let (orig_cues_opt, vi_cues_opt) = tokio::join!(orig_fut, vi_fut);
+        let (orig_cues_opt, tr_cues_opt) = tokio::join!(orig_fut, tr_fut);
         let orig_cues = orig_cues_opt?;
         if orig_cues.is_empty() {
             return None;
         }
-        Some((selected.lang.clone(), orig_cues, vi_cues_opt))
+        Some((selected.lang.clone(), orig_cues, tr_cues_opt, available_tracks))
     }
 
     async fn fetch_json3_cues(&self, url: &str) -> Option<Vec<RawCaptionCue>> {
@@ -566,14 +921,18 @@ impl SubtitleEngine {
         &self,
         texts: &[String],
         source_lang: &str,
+        target_lang: &str,
     ) -> Vec<Option<String>> {
         if texts.is_empty() {
             return Vec::new();
         }
+        if same_language(source_lang, target_lang) {
+            return texts.iter().cloned().map(Some).collect();
+        }
         let joined = texts.join(GTX_SEP);
 
         // Provider 1: Bing Translator v3 (LLM-powered, fast batching)
-        if let Some(translated) = self.call_bing_translate(&joined).await {
+        if let Some(translated) = self.call_bing_translate(&joined, target_lang).await {
             let parts = split_gtx_batch_response(&translated);
             if parts.len() == texts.len() {
                 return parts.into_iter().map(Some).collect();
@@ -581,7 +940,7 @@ impl SubtitleEngine {
         }
 
         // Provider 2: Google Translate GTX (batch)
-        if let Some(translated) = self.call_gtx_single(&joined).await {
+        if let Some(translated) = self.call_gtx_single(&joined, target_lang).await {
             let parts = split_gtx_batch_response(&translated);
             if parts.len() == texts.len() {
                 return parts.into_iter().map(Some).collect();
@@ -591,11 +950,11 @@ impl SubtitleEngine {
         // Provider 3: Per-sentence fallback (Bing -> MyMemory -> GTX, gentle pacing)
         let mut results = Vec::with_capacity(texts.len());
         for t in texts {
-            let tr = match self.call_bing_translate(t).await {
+            let tr = match self.call_bing_translate(t, target_lang).await {
                 Some(v) => Some(v),
-                None => match self.call_mymemory_single(t, source_lang).await {
+                None => match self.call_mymemory_single(t, source_lang, target_lang).await {
                     Some(v) => Some(v),
-                    None => self.call_gtx_single(t).await,
+                    None => self.call_gtx_single(t, target_lang).await,
                 },
             };
             results.push(tr);
@@ -644,7 +1003,8 @@ impl SubtitleEngine {
         Some((ig, iid, key, token, 1))
     }
 
-    async fn call_bing_translate(&self, text: &str) -> Option<String> {
+    async fn call_bing_translate(&self, text: &str, target_lang: &str) -> Option<String> {
+        let to = bing_lang_code(target_lang);
         for attempt in 0..2 {
             let (ig, iid, key, token, counter) = self.get_bing_session(attempt == 1).await?;
             let url = format!(
@@ -658,7 +1018,7 @@ impl SubtitleEngine {
                 .header("Referer", "https://www.bing.com/translator")
                 .form(&[
                     ("fromLang", "auto-detect"),
-                    ("to", "vi"),
+                    ("to", to),
                     ("text", text),
                     ("token", token.as_str()),
                     ("key", key.as_str()),
@@ -678,13 +1038,22 @@ impl SubtitleEngine {
         None
     }
 
-    async fn call_mymemory_single(&self, text: &str, source_lang: &str) -> Option<String> {
+    async fn call_mymemory_single(
+        &self,
+        text: &str,
+        source_lang: &str,
+        target_lang: &str,
+    ) -> Option<String> {
         let src = source_lang
             .split('-')
             .next()
             .filter(|s| !s.is_empty() && *s != "auto" && *s != "und")
             .unwrap_or("en");
-        let langpair = format!("{}|vi", src);
+        let tgt = mymemory_lang_code(target_lang);
+        if same_language(src, tgt) {
+            return Some(text.to_string());
+        }
+        let langpair = format!("{}|{}", src, tgt);
         let resp = self
             .http
             .get("https://api.mymemory.translated.net/get")
@@ -715,7 +1084,8 @@ impl SubtitleEngine {
         }
     }
 
-    async fn call_gtx_single(&self, text: &str) -> Option<String> {
+    async fn call_gtx_single(&self, text: &str, target_lang: &str) -> Option<String> {
+        let tl = gtx_lang_code(target_lang);
         let resp = self
             .http
             .get("https://translate.googleapis.com/translate_a/single")
@@ -723,7 +1093,7 @@ impl SubtitleEngine {
             .query(&[
                 ("client", "gtx"),
                 ("sl", "auto"),
-                ("tl", "vi"),
+                ("tl", tl),
                 ("dt", "t"),
                 ("q", text),
             ])
@@ -747,6 +1117,72 @@ impl SubtitleEngine {
         } else {
             Some(out)
         }
+    }
+}
+
+pub fn normalize_lang(code: &str) -> String {
+    let lower = code.trim().to_ascii_lowercase().replace('_', "-");
+    if lower.is_empty() || lower == "auto" || lower == "und" {
+        return String::new();
+    }
+    if lower == "zh-cn" || lower == "zh-sg" || lower == "zh-hans" {
+        return "zh-hans".to_string();
+    }
+    if lower == "zh-tw" || lower == "zh-hk" || lower == "zh-mo" || lower == "zh-hant" {
+        return "zh-hant".to_string();
+    }
+    lower.split('-').next().unwrap_or(&lower).to_string()
+}
+
+pub fn same_language(source: &str, target: &str) -> bool {
+    let s = normalize_lang(source);
+    let t = normalize_lang(target);
+    if s.is_empty() || t.is_empty() {
+        return false;
+    }
+    if s == t {
+        return true;
+    }
+    // Whisper returns generic "zh" for Mandarin; treat it as matching zh-hans
+    if s == "zh" && t == "zh-hans" {
+        return true;
+    }
+    false
+}
+
+pub fn youtube_tlang_code(target: &str) -> &str {
+    match target.trim() {
+        "zh-Hans" | "zh-CN" | "zh-hans" => "zh-Hans",
+        "zh-Hant" | "zh-TW" | "zh-hant" => "zh-Hant",
+        "" => "vi",
+        other => other,
+    }
+}
+
+pub fn bing_lang_code(target: &str) -> &str {
+    match target.trim() {
+        "zh-Hans" | "zh-CN" | "zh-hans" => "zh-Hans",
+        "zh-Hant" | "zh-TW" | "zh-hant" => "zh-Hant",
+        "" => "vi",
+        other => other,
+    }
+}
+
+pub fn gtx_lang_code(target: &str) -> &str {
+    match target.trim() {
+        "zh-Hans" | "zh-CN" | "zh-hans" => "zh-CN",
+        "zh-Hant" | "zh-TW" | "zh-hant" => "zh-TW",
+        "" => "vi",
+        other => other,
+    }
+}
+
+pub fn mymemory_lang_code(target: &str) -> &str {
+    match target.trim() {
+        "zh-Hans" | "zh-CN" | "zh-hans" => "zh-CN",
+        "zh-Hant" | "zh-TW" | "zh-hant" => "zh-TW",
+        "" => "vi",
+        other => other,
     }
 }
 
@@ -893,8 +1329,23 @@ pub fn extract_caption_tracks(data: &serde_json::Value) -> Vec<CaptionTrackMeta>
             .and_then(|v| v.as_str())
             .map(|k| k == "asr")
             .unwrap_or(false);
+        let name = ct
+            .get("name")
+            .and_then(|n| {
+                n.get("simpleText").and_then(|s| s.as_str()).or_else(|| {
+                    n.get("runs")
+                        .and_then(|r| r.as_array())
+                        .and_then(|a| a.first())
+                        .and_then(|f| f.get("text"))
+                        .and_then(|s| s.as_str())
+                })
+            })
+            .unwrap_or("")
+            .trim()
+            .to_string();
         out.push(CaptionTrackMeta {
             lang,
+            name,
             base_url: base_url.to_string(),
             is_asr,
         });
@@ -902,10 +1353,46 @@ pub fn extract_caption_tracks(data: &serde_json::Value) -> Vec<CaptionTrackMeta>
     out
 }
 
+fn infer_language_from_text_script(text: &str) -> &'static str {
+    let mut has_kana = false;
+    let mut has_hangul = false;
+    let mut has_cjk = false;
+    let mut has_thai = false;
+    let mut has_cyrillic = false;
+
+    for ch in text.chars() {
+        match ch {
+            '\u{3040}'..='\u{30FF}' => has_kana = true,
+            '\u{AC00}'..='\u{D7AF}' => has_hangul = true,
+            '\u{4E00}'..='\u{9FFF}' => has_cjk = true,
+            '\u{0E00}'..='\u{0E7F}' => has_thai = true,
+            '\u{0400}'..='\u{04FF}' => has_cyrillic = true,
+            _ => {}
+        }
+    }
+
+    if has_kana {
+        "ja"
+    } else if has_hangul {
+        "ko"
+    } else if has_cjk {
+        "zh"
+    } else if has_thai {
+        "th"
+    } else if has_cyrillic {
+        "ru"
+    } else {
+        ""
+    }
+}
+
 pub fn detect_original_spoken_language(
     data: &serde_json::Value,
     tracks: &[CaptionTrackMeta],
 ) -> String {
+    let has_manual = tracks.iter().any(|t| !t.is_asr);
+
+    // 1. Multi-language dubbed videos explicitly mark the default audio track
     if let Some(formats) = data
         .get("streamingData")
         .and_then(|s| s.get("adaptiveFormats"))
@@ -930,20 +1417,46 @@ pub fn detect_original_spoken_language(
         }
     }
 
+    // 2. Single ASR track — ONLY trust it when either there are no manual tracks,
+    // OR a manual track also exists in the same language (prevents misdetected music ASR
+    // like Indonesian `a.id` on Japanese MVs from overriding real human-written tracks!)
     let asr_tracks: Vec<&CaptionTrackMeta> = tracks.iter().filter(|t| t.is_asr).collect();
     if asr_tracks.len() == 1 {
-        return asr_tracks[0].lang.clone();
+        let asr_lang = &asr_tracks[0].lang;
+        let asr_family = lang_base_family(asr_lang);
+        let manual_confirms_asr = tracks
+            .iter()
+            .any(|t| !t.is_asr && (same_language(&t.lang, asr_lang) || lang_base_family(&t.lang) == asr_family));
+        if !has_manual || manual_confirms_asr {
+            return asr_lang.clone();
+        }
     }
+
+    // 3. Infer spoken language from unmistakable non-Latin scripts in the video title (e.g., Chinese/Japanese/Korean)
+    if let Some(title) = data
+        .get("videoDetails")
+        .and_then(|v| v.get("title"))
+        .and_then(|t| t.as_str())
+    {
+        let script_lang = infer_language_from_text_script(title);
+        if !script_lang.is_empty() {
+            return script_lang.to_string();
+        }
+    }
+
     String::new()
 }
 
-/// Select best source caption track so bilingual mode ALWAYS preserves original spoken language:
-/// 1. Manual track matching original spoken language
-/// 2. ASR track matching original spoken language
-/// 3. Manual English track
-/// 4. Any manual non-Vietnamese track
-/// 5. First manual track (including Vietnamese if spoken language is Vietnamese)
-/// 6. First ASR track
+fn lang_base_family(code: &str) -> String {
+    let lower = code.trim().to_ascii_lowercase().replace('_', "-");
+    lower.split('-').next().unwrap_or(&lower).to_string()
+}
+
+/// Select best source caption track so bilingual mode ALWAYS preserves high-quality subtitles:
+/// 1. Manual track matching original spoken language (exact normalized match, then base family)
+/// 2. Any other human-written manual track (NEVER let a mismatched/garbage ASR beat manual tracks!)
+/// 3. ASR track matching original spoken language (only when no manual tracks exist)
+/// 4. First available ASR / track
 pub fn select_best_caption_track<'a>(
     tracks: &'a [CaptionTrackMeta],
     original_lang: &str,
@@ -952,38 +1465,53 @@ pub fn select_best_caption_track<'a>(
         return None;
     }
 
-    let orig = original_lang.to_lowercase();
-    if !orig.is_empty() {
+    if !original_lang.trim().is_empty() {
+        let orig_family = lang_base_family(original_lang);
+
+        // 1a. Exact normalized manual match (e.g. zh-CN -> zh-Hans, ja -> ja)
         if let Some(t) = tracks
             .iter()
-            .find(|t| !t.is_asr && t.lang.to_lowercase().starts_with(&orig))
+            .find(|t| !t.is_asr && same_language(&t.lang, original_lang))
         {
             return Some(t);
         }
-        if let Some(t) = tracks
-            .iter()
-            .find(|t| t.is_asr && t.lang.to_lowercase().starts_with(&orig))
-        {
-            return Some(t);
+        // 1b. Same base language family manual match (e.g. zh -> zh-Hans or zh-Hant)
+        if !orig_family.is_empty() {
+            if let Some(t) = tracks
+                .iter()
+                .find(|t| !t.is_asr && lang_base_family(&t.lang) == orig_family)
+            {
+                return Some(t);
+            }
         }
     }
 
-    if let Some(en_manual) = tracks
-        .iter()
-        .find(|t| !t.is_asr && t.lang.to_lowercase().starts_with("en"))
-    {
-        return Some(en_manual);
-    }
-
-    if let Some(non_vi_manual) = tracks
-        .iter()
-        .find(|t| !t.is_asr && !t.lang.to_lowercase().starts_with("vi"))
-    {
-        return Some(non_vi_manual);
-    }
-
+    // 2. Always prefer ANY human-written manual track over a mismatched auto-generated ASR track
     if let Some(any_manual) = tracks.iter().find(|t| !t.is_asr) {
         return Some(any_manual);
+    }
+
+    // 3. Only when zero manual tracks exist, pick the best ASR track
+    if !original_lang.trim().is_empty() {
+        let orig_family = lang_base_family(original_lang);
+        if let Some(t) = tracks
+            .iter()
+            .find(|t| t.is_asr && same_language(&t.lang, original_lang))
+        {
+            return Some(t);
+        }
+        if !orig_family.is_empty() {
+            if let Some(t) = tracks
+                .iter()
+                .find(|t| t.is_asr && lang_base_family(&t.lang) == orig_family)
+            {
+                return Some(t);
+            }
+        }
+    }
+
+    if let Some(any_asr) = tracks.iter().find(|t| t.is_asr) {
+        return Some(any_asr);
     }
 
     tracks.first()
@@ -1175,16 +1703,16 @@ mod tests {
     #[test]
     fn selects_best_caption_track_preserving_original_language_for_bilingual() {
         let tracks = vec![
-            CaptionTrackMeta { lang: "en".into(), base_url: "u1".into(), is_asr: true },
-            CaptionTrackMeta { lang: "ja".into(), base_url: "u2".into(), is_asr: false },
-            CaptionTrackMeta { lang: "vi".into(), base_url: "u3".into(), is_asr: false },
+            CaptionTrackMeta { lang: "en".into(), name: "English".into(), base_url: "u1".into(), is_asr: true },
+            CaptionTrackMeta { lang: "ja".into(), name: "Japanese".into(), base_url: "u2".into(), is_asr: false },
+            CaptionTrackMeta { lang: "vi".into(), name: "Vietnamese".into(), base_url: "u3".into(), is_asr: false },
         ];
         // Even when a manual vi track exists, pick original spoken language (ja) so bilingual has both!
         let picked = select_best_caption_track(&tracks, "ja").unwrap();
         assert_eq!(picked.lang, "ja");
 
         let vi_only = vec![
-            CaptionTrackMeta { lang: "vi".into(), base_url: "u3".into(), is_asr: false },
+            CaptionTrackMeta { lang: "vi".into(), name: "Vietnamese".into(), base_url: "u3".into(), is_asr: false },
         ];
         let picked_vi = select_best_caption_track(&vi_only, "vi").unwrap();
         assert_eq!(picked_vi.lang, "vi");
@@ -1207,5 +1735,73 @@ mod tests {
 
         let resp = json!([{"translations": [{"text": "Xin chào", "to": "vi"}]}]);
         assert_eq!(parse_bing_response(&resp).as_deref(), Some("Xin chào"));
+    }
+
+    #[test]
+    fn matches_same_language_and_maps_provider_codes() {
+        assert!(same_language("en-US", "en"));
+        assert!(same_language("vi-VN", "vi"));
+        assert!(same_language("zh-CN", "zh-Hans"));
+        assert!(same_language("zh", "zh-Hans"));
+        assert!(!same_language("zh-TW", "zh-Hans"));
+        assert!(!same_language("en", "vi"));
+        assert!(!same_language("auto", "vi"));
+
+        assert_eq!(youtube_tlang_code("zh-Hans"), "zh-Hans");
+        assert_eq!(bing_lang_code("zh-Hans"), "zh-Hans");
+        assert_eq!(gtx_lang_code("zh-Hans"), "zh-CN");
+        assert_eq!(mymemory_lang_code("zh-Hant"), "zh-TW");
+    }
+
+    #[test]
+    fn picks_chinese_source_track_over_english_for_chinese_videos() {
+        let tracks = vec![
+            CaptionTrackMeta { lang: "en".into(), name: "English".into(), base_url: "u_en".into(), is_asr: false },
+            CaptionTrackMeta { lang: "zh-Hans".into(), name: "Chinese (Simplified)".into(), base_url: "u_zh".into(), is_asr: false },
+            CaptionTrackMeta { lang: "vi".into(), name: "Vietnamese".into(), base_url: "u_vi".into(), is_asr: false },
+        ];
+
+        // Case 1: No audioTrack / no ASR, Chinese title -> infers "zh" -> picks zh-Hans (not en)
+        let pr_title = json!({
+            "videoDetails": { "title": "学中文日常对话 第1集" }
+        });
+        let detected = detect_original_spoken_language(&pr_title, &tracks);
+        assert_eq!(detected, "zh");
+        let picked = select_best_caption_track(&tracks, &detected).unwrap();
+        assert_eq!(picked.lang, "zh-Hans");
+
+        // Case 2: audioTrack says "zh-CN.4" while caption track is "zh-Hans" -> matches via same_language
+        let pr_audio = json!({
+            "streamingData": {
+                "adaptiveFormats": [
+                    { "audioTrack": { "audioIsDefault": true, "id": "zh-CN.4" } }
+                ]
+            }
+        });
+        let detected2 = detect_original_spoken_language(&pr_audio, &tracks);
+        assert_eq!(detected2, "zh-CN");
+        let picked2 = select_best_caption_track(&tracks, &detected2).unwrap();
+        assert_eq!(picked2.lang, "zh-Hans");
+    }
+
+    #[test]
+    fn manual_tracks_always_beat_misdetected_asr_track() {
+        // Real case from SX_ViT4Ra7k (Kenshi Yonezu - Lemon): YouTube misdetected singing as Indonesian ASR (`id`)
+        // while human-written zh-Hans, zh-Hant, en, ko manual tracks exist!
+        let tracks = vec![
+            CaptionTrackMeta { lang: "zh-Hans".into(), name: "Chinese (Simplified)".into(), base_url: "u_zh".into(), is_asr: false },
+            CaptionTrackMeta { lang: "zh-Hant".into(), name: "Chinese (Traditional)".into(), base_url: "u_zht".into(), is_asr: false },
+            CaptionTrackMeta { lang: "en".into(), name: "English".into(), base_url: "u_en".into(), is_asr: false },
+            CaptionTrackMeta { lang: "id".into(), name: "Indonesian (auto-generated)".into(), base_url: "u_id".into(), is_asr: true },
+            CaptionTrackMeta { lang: "ko".into(), name: "Korean".into(), base_url: "u_ko".into(), is_asr: false },
+        ];
+        let pr = json!({
+            "videoDetails": { "title": "米津玄師  Kenshi Yonezu  - Lemon" }
+        });
+        let detected = detect_original_spoken_language(&pr, &tracks);
+        assert_ne!(detected, "id");
+        let picked = select_best_caption_track(&tracks, &detected).unwrap();
+        assert!(!picked.is_asr);
+        assert_eq!(picked.lang, "zh-Hans");
     }
 }

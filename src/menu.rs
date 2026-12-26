@@ -28,6 +28,7 @@ pub struct AppMenus {
     pub toggle_sub_sidebar: CheckMenuItem,
     pub open_sub_cache_dir: MenuItem,
     pub clear_sub_cache: MenuItem,
+    pub unload_whisper: MenuItem,
 }
 
 pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
@@ -157,7 +158,7 @@ pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
     // Subtitles Menu (separated from AdBlock)
     let subtitles_menu = Submenu::new("Subtitles", true);
     let toggle_vietsub = CheckMenuItem::new(
-        "Hiện phụ đề Vietsub",
+        "Hiện phụ đề dịch",
         true,
         config.subtitle.enabled,
         None,
@@ -176,13 +177,16 @@ pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
     );
     let open_sub_cache_dir = MenuItem::new("Mở thư mục cache phụ đề", true, None);
     let clear_sub_cache = MenuItem::new("Xóa cache phụ đề", true, None);
+    let unload_whisper = MenuItem::new("Giải phóng RAM mô hình Whisper", true, None);
     let _ = subtitles_menu.append_items(&[
-        &toggle_vietsub,
         &toggle_orig_sub,
+        &toggle_vietsub,
         &toggle_sub_sidebar,
         &PredefinedMenuItem::separator(),
         &open_sub_cache_dir,
         &clear_sub_cache,
+        &PredefinedMenuItem::separator(),
+        &unload_whisper,
     ]);
 
     let _ = menu.append_items(&[&nav_menu, &features_menu, &subtitles_menu]);
@@ -218,5 +222,6 @@ pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
         toggle_sub_sidebar,
         open_sub_cache_dir,
         clear_sub_cache,
+        unload_whisper,
     }
 }

@@ -30,6 +30,10 @@ objc2-web-kit = { version = "0.2", features = [
     "WKPreferences",
 ] }
 block2 = "0.5"
+whisper-rs = { version = "0.13", features = ["metal"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+whisper-rs = "0.13"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 png = "0.17"

@@ -277,6 +277,286 @@
     }
   } catch (_) {}
 
+  // 3c. Bounded MSE Audio Tap (<= 18 MB RAM) for unlimited full-video Whisper STT when video has no CC
+  // Reuses native #movie_player's authenticated audio/webm or audio/mp4 buffer -> ZERO HTTP 403 cutoff, ZERO extra bandwidth!
+  if (window === window.top && window.location.hostname === 'www.youtube.com' && typeof MediaSource !== 'undefined') {
+    const MAX_MSE_AUDIO_BYTES = 18 * 1024 * 1024;
+    const mseState = {
+      videoId: null,
+      initSegment: null,
+      timescale: 44100,
+      chunks: [], // { startSec, parts: Uint8Array[], byteLength, complete, lastUpdatedMs }
+      activeChunk: null,
+      totalBytes: 0,
+      seenMimes: [],
+      appendCalls: 0,
+    };
+
+    function resetMseAudioForVideo(vid) {
+      mseState.videoId = vid;
+      mseState.initSegment = null;
+      mseState.timescale = 44100;
+      mseState.chunks = [];
+      mseState.activeChunk = null;
+      mseState.totalBytes = 0;
+    }
+
+    function findBoxOffset(u8, fourcc) {
+      const b0 = fourcc.charCodeAt(0);
+      const b1 = fourcc.charCodeAt(1);
+      const b2 = fourcc.charCodeAt(2);
+      const b3 = fourcc.charCodeAt(3);
+      for (let i = 4; i + 8 <= u8.length; i++) {
+        if (u8[i] === b0 && u8[i + 1] === b1 && u8[i + 2] === b2 && u8[i + 3] === b3) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    function extractMdhdTimescale(u8) {
+      const idx = findBoxOffset(u8, 'mdhd');
+      if (idx === -1 || idx + 28 > u8.length) return 44100;
+      const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+      const ver = u8[idx + 4];
+      const tsOffset = ver === 1 ? idx + 24 : idx + 16;
+      if (tsOffset + 4 > u8.length) return 44100;
+      const ts = view.getUint32(tsOffset);
+      return ts >= 8000 && ts <= 192000 ? ts : 44100;
+    }
+
+    function extractTfdtStartSec(u8, timescale) {
+      const idx = findBoxOffset(u8, 'tfdt');
+      if (idx === -1 || idx + 12 > u8.length) return null;
+      const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+      const ver = u8[idx + 4];
+      if (ver === 1) {
+        if (idx + 16 > u8.length) return null;
+        const hi = view.getUint32(idx + 8);
+        const lo = view.getUint32(idx + 12);
+        return (hi * 4294967296 + lo) / (timescale || 44100);
+      }
+      return view.getUint32(idx + 8) / (timescale || 44100);
+    }
+
+    function isInitSegment(u8) {
+      if (u8.length < 12) return false;
+      // fMP4 init (ftyp / moov)
+      const tag = String.fromCharCode(u8[4], u8[5], u8[6], u8[7]);
+      if (tag === 'ftyp' || tag === 'moov') return true;
+      // WebM/Matroska EBML header (0x1A 0x45 0xDF 0xA3)
+      if (u8[0] === 0x1a && u8[1] === 0x45 && u8[2] === 0xdf && u8[3] === 0xa3) return true;
+      return false;
+    }
+
+    function extractWebmClusterSec(u8) {
+      if (u8.length < 12) return null;
+      // WebM Cluster starts with 0x1F 0x43 0xB6 0x75
+      if (u8[0] !== 0x1f || u8[1] !== 0x43 || u8[2] !== 0xb6 || u8[3] !== 0x75) return null;
+      for (let i = 4; i < Math.min(u8.length - 2, 32); i++) {
+        if (u8[i] === 0xe7) {
+          const sizeByte = u8[i + 1];
+          const len = sizeByte & 0x7f;
+          if ((sizeByte & 0x80) && len >= 1 && len <= 6 && i + 2 + len <= u8.length) {
+            let ms = 0;
+            for (let k = 0; k < len; k++) {
+              ms = ms * 256 + u8[i + 2 + k];
+            }
+            return ms / 1000.0;
+          }
+        }
+      }
+      return null;
+    }
+
+    function isChunkReady(c, nowMs) {
+      return Boolean(c && (c.complete || nowMs - c.lastUpdatedMs >= 350));
+    }
+
+    window.__YT_MAC_GET_MSE_AUDIO_BYTES__ = function (videoId, minStartSec, targetDurSec) {
+      if (!mseState.initSegment || mseState.videoId !== videoId || !mseState.chunks.length) {
+        return null;
+      }
+      const nowMs = Date.now();
+      const ready = mseState.chunks
+        .filter((c) => isChunkReady(c, nowMs))
+        .sort((a, b) => a.startSec - b.startSec);
+      if (!ready.length) return null;
+
+      // Pick the first ready chunk starting at or just after minStartSec (or covering minStartSec
+      // if no chunk starts at minStartSec yet and this chunk started within 4s before minStartSec)
+      let firstIdx = ready.findIndex((c) => c.startSec >= minStartSec - 0.5 && c.startSec <= minStartSec + 6.0);
+      if (firstIdx === -1) {
+        for (let i = ready.length - 1; i >= 0; i--) {
+          if (ready[i].startSec < minStartSec - 0.5 && minStartSec - ready[i].startSec <= 8.0) {
+            firstIdx = i;
+            break;
+          }
+        }
+      }
+      if (firstIdx === -1) return null;
+
+      const winStart = ready[firstIdx].startSec;
+      const picked = [ready[firstIdx]];
+      let totalLen = mseState.initSegment.byteLength + ready[firstIdx].byteLength;
+
+      for (let i = firstIdx + 1; i < ready.length; i++) {
+        const next = ready[i];
+        const prev = picked[picked.length - 1];
+        if (next.startSec - prev.startSec > 14.0) break;
+        if (next.startSec - winStart >= (targetDurSec || 18)) break;
+        if (totalLen + next.byteLength > 2 * 1024 * 1024) break;
+        picked.push(next);
+        totalLen += next.byteLength;
+      }
+
+      const merged = new Uint8Array(totalLen);
+      merged.set(mseState.initSegment, 0);
+      let offset = mseState.initSegment.byteLength;
+      for (const c of picked) {
+        for (const part of c.parts) {
+          merged.set(part, offset);
+          offset += part.byteLength;
+        }
+      }
+
+      return {
+        windowStartSec: winStart,
+        chunkCount: picked.length,
+        bytes: merged,
+      };
+    };
+
+    const hookMediaSourceProto = (Ctor) => {
+      if (!Ctor || !Ctor.prototype || typeof Ctor.prototype.addSourceBuffer !== 'function') return;
+      try {
+        const origAddSourceBuffer = Ctor.prototype.addSourceBuffer;
+        Ctor.prototype.addSourceBuffer = maskAsNative(function addSourceBuffer(mimeType) {
+          const sb = origAddSourceBuffer.apply(this, arguments);
+          if (!this.__ytMacHybridMs && typeof mimeType === 'string' && mseState.seenMimes.length < 8) {
+            mseState.seenMimes.push(mimeType);
+          }
+          // CRITICAL: Ignore Fast Player's own MediaSource (ms.__ytMacHybridMs) so we ONLY tap
+          // YouTube's native #movie_player authenticated audio stream (WebM/Opus OR MP4/AAC!)
+          if (
+            !this.__ytMacHybridMs &&
+            typeof mimeType === 'string' &&
+            /^audio\/(mp4|webm|aac)/i.test(mimeType) &&
+            sb &&
+            typeof sb.appendBuffer === 'function'
+          ) {
+            const origAppend = sb.appendBuffer;
+            sb.appendBuffer = maskAsNative(function appendBuffer(data) {
+              try {
+                // Skip tapping audio chunks on live streams to avoid allocating RAM when Whisper is disabled
+                if (!document.querySelector('#movie_player .ytp-live')) {
+                  mseState.appendCalls++;
+                  const vid = currentVideoId();
+                  if (vid) {
+                    if (mseState.videoId !== vid) {
+                      resetMseAudioForVideo(vid);
+                    }
+                    const raw = data instanceof ArrayBuffer
+                      ? new Uint8Array(data)
+                      : ArrayBuffer.isView(data)
+                        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+                        : null;
+                    if (raw && raw.byteLength > 0) {
+                      const copy = raw.slice();
+                      const nowMs = Date.now();
+                      if (isInitSegment(copy)) {
+                        if (mseState.activeChunk) {
+                          mseState.activeChunk.complete = true;
+                          mseState.activeChunk = null;
+                        }
+                        mseState.initSegment = copy;
+                        mseState.timescale = extractMdhdTimescale(copy);
+                      } else {
+                        let startSec = extractWebmClusterSec(copy);
+                        if (startSec === null) {
+                          startSec = extractTfdtStartSec(copy, mseState.timescale);
+                        }
+                        if (startSec !== null && isFinite(startSec)) {
+                          // Clean segment boundary (WebM Cluster or fMP4 moof+tfdt)
+                          if (mseState.activeChunk) {
+                            mseState.activeChunk.complete = true;
+                            mseState.activeChunk = null;
+                          }
+                          const existingIdx = mseState.chunks.findIndex(
+                            (c) => Math.abs(c.startSec - startSec) < 0.25
+                          );
+                          if (existingIdx !== -1) {
+                            if (!mseState.chunks[existingIdx].complete) {
+                              // Replace incomplete partial segment with fresh re-download
+                              mseState.totalBytes -= mseState.chunks[existingIdx].byteLength;
+                              const fresh = {
+                                startSec,
+                                parts: [copy],
+                                byteLength: copy.byteLength,
+                                complete: false,
+                                lastUpdatedMs: nowMs,
+                              };
+                              mseState.chunks[existingIdx] = fresh;
+                              mseState.activeChunk = fresh;
+                              mseState.totalBytes += copy.byteLength;
+                            } else {
+                              // Already have this complete segment — ignore duplicate + its continuations
+                              mseState.activeChunk = null;
+                            }
+                          } else {
+                            const seg = {
+                              startSec,
+                              parts: [copy],
+                              byteLength: copy.byteLength,
+                              complete: false,
+                              lastUpdatedMs: nowMs,
+                            };
+                            mseState.chunks.push(seg);
+                            mseState.activeChunk = seg;
+                            mseState.totalBytes += copy.byteLength;
+                            while (mseState.totalBytes > MAX_MSE_AUDIO_BYTES && mseState.chunks.length > 4) {
+                              const removed = mseState.chunks.shift();
+                              if (removed === mseState.activeChunk) mseState.activeChunk = null;
+                              mseState.totalBytes -= removed.byteLength;
+                            }
+                          }
+                        } else if (mseState.activeChunk && mseState.activeChunk.byteLength < 2 * 1024 * 1024) {
+                          // Lossless continuation slice of the active streaming WebM Cluster / fMP4 segment!
+                          mseState.activeChunk.parts.push(copy);
+                          mseState.activeChunk.byteLength += copy.byteLength;
+                          mseState.activeChunk.lastUpdatedMs = nowMs;
+                          mseState.totalBytes += copy.byteLength;
+                        }
+                      }
+                    }
+                  }
+                }
+              } catch (_) {}
+              return origAppend.apply(this, arguments);
+            }, origAppend);
+          }
+          return sb;
+        }, origAddSourceBuffer);
+      } catch (_) {}
+    };
+
+    if (typeof MediaSource !== 'undefined') hookMediaSourceProto(MediaSource);
+    if (typeof ManagedMediaSource !== 'undefined') hookMediaSourceProto(ManagedMediaSource);
+    window.__YT_MAC_MSE_DEBUG__ = function () {
+      return {
+        videoId: mseState.videoId,
+        hasInit: Boolean(mseState.initSegment),
+        timescale: mseState.timescale,
+        chunks: mseState.chunks.length,
+        seenMimes: mseState.seenMimes,
+        appendCalls: mseState.appendCalls,
+        maxSec: mseState.chunks.length
+          ? Math.max(...mseState.chunks.map((c) => c.startSec))
+          : -1,
+      };
+    };
+  }
+
   // 4. Helper to detect active ad state (fallback if an ad slips through)
   function isAdActive() {
     const player = document.querySelector('#movie_player');

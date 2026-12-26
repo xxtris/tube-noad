@@ -50,10 +50,16 @@ fn default_sidebar_position() -> String {
     "right".to_string()
 }
 
+fn default_target_lang() -> String {
+    "vi".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubtitleSettings {
     #[serde(default)]
     pub enabled: bool,
+    #[serde(default = "default_target_lang")]
+    pub target_lang: String,
     #[serde(default = "default_true")]
     pub bilingual: bool,
     #[serde(default = "default_true")]
@@ -94,6 +100,7 @@ impl Default for SubtitleSettings {
     fn default() -> Self {
         Self {
             enabled: false,
+            target_lang: default_target_lang(),
             bilingual: true,
             sidebar_bilingual: true,
             sidebar_highlight_orig: false,

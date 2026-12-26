@@ -7,8 +7,25 @@
   if (window.__YT_MAC_VIETSUB_LOADED__) return;
   window.__YT_MAC_VIETSUB_LOADED__ = true;
 
+  const TARGET_LANGUAGES = [
+    { code: 'vi', label: 'Tiếng Việt' },
+    { code: 'en', label: 'English' },
+    { code: 'ja', label: '日本語 (Japanese)' },
+    { code: 'ko', label: '한국어 (Korean)' },
+    { code: 'zh-Hans', label: '中文 (简体)' },
+    { code: 'zh-Hant', label: '中文 (繁體)' },
+    { code: 'fr', label: 'Français' },
+    { code: 'de', label: 'Deutsch' },
+    { code: 'es', label: 'Español' },
+    { code: 'th', label: 'ไทย (Thai)' },
+    { code: 'id', label: 'Bahasa Indonesia' },
+    { code: 'ru', label: 'Русский' },
+    { code: 'pt', label: 'Português' },
+  ];
+
   const DEFAULT_SETTINGS = {
     enabled: false,
+    target_lang: 'vi',
     bilingual: true,
     sidebar_bilingual: true,
     sidebar_highlight_orig: false,
@@ -83,6 +100,9 @@
 
   const cuesCacheByVideoId = new Map();
   let currentVideoId = null;
+  let currentSourceOverride = 'auto';
+  let currentAvailableTracks = [];
+  let currentDetectedSourceLang = '';
   let currentStatus = 'idle';
   let currentMessage = '';
   let currentCues = [];
@@ -92,6 +112,8 @@
   let filterQuery = '';
   let triedWebViewFallbackFor = null;
   let lastCursorSentMs = 0;
+  let sttInFlight = false;
+  let sttCoveredRanges = []; // Array of [startSec, endSec] already transcribed for currentVideoId
 
   function isAnyOverlayEnabled() {
     return Boolean(settings.enabled || settings.bilingual);
@@ -390,6 +412,21 @@
         width: 116px;
         accent-color: #bdff04;
         cursor: pointer;
+      }
+      .__yt_mac_vs_select__ {
+        background: rgba(255, 255, 255, 0.1);
+        color: #f5f5f5;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 7px;
+        padding: 4px 8px;
+        font-size: 12px;
+        outline: none;
+        cursor: pointer;
+        max-width: 150px;
+      }
+      .__yt_mac_vs_select__ option {
+        background: #1c1c1e;
+        color: #f5f5f5;
       }
       .__yt_mac_vs_toggle__ {
         width: 16px;
@@ -878,7 +915,7 @@
       viOv = document.createElement('div');
       viOv.id = '__yt_mac_vietsub_overlay__';
       viOv.className = '__yt_mac_sub_overlay__';
-      viOv.title = 'Kéo thả để di chuyển phụ đề Vietsub';
+      viOv.title = 'Kéo thả để di chuyển phụ đề dịch';
       const box = document.createElement('div');
       box.id = '__yt_mac_vietsub_box__';
       box.className = '__yt_mac_vs_box__';
@@ -1021,7 +1058,7 @@
       hdr.className = '__yt_mac_vs_hdr__';
       const title = document.createElement('span');
       title.className = '__yt_mac_vs_title__';
-      title.textContent = 'Cấu hình Vietsub';
+      title.textContent = 'Cấu hình phụ đề dịch';
       const closeBtn = document.createElement('button');
       closeBtn.className = '__yt_mac_vs_close__';
       closeBtn.textContent = '×';
@@ -1035,11 +1072,11 @@
       status.id = '__yt_mac_vietsub_status__';
       status.className = '__yt_mac_vs_status__';
 
-      // Enable Vietsub toggle (independent of Original subtitle)
+      // Enable Translated subtitle toggle (independent of Original subtitle)
       const enableRow = document.createElement('div');
       enableRow.className = '__yt_mac_vs_row__';
       const enableLbl = document.createElement('label');
-      enableLbl.textContent = 'Hiện phụ đề Vietsub';
+      enableLbl.textContent = 'Hiện phụ đề dịch';
       const enableChk = document.createElement('input');
       enableChk.id = '__yt_mac_vs_chk_enabled__';
       enableChk.type = 'checkbox';
@@ -1054,6 +1091,46 @@
         }
       });
       enableRow.append(enableLbl, enableChk);
+
+      // Source language selector (dynamic per video; defaults to "Auto detect")
+      const srcLangRow = document.createElement('div');
+      srcLangRow.className = '__yt_mac_vs_row__';
+      const srcLangLbl = document.createElement('label');
+      srcLangLbl.textContent = 'Ngôn ngữ nguồn';
+      const srcLangSel = document.createElement('select');
+      srcLangSel.id = '__yt_mac_vs_source_lang__';
+      srcLangSel.className = '__yt_mac_vs_select__';
+      srcLangSel.addEventListener('change', () => {
+        currentSourceOverride = srcLangSel.value || 'auto';
+        if (isAnyOverlayEnabled() || settings.sidebar_open) {
+          requestSubtitlesForCurrentVideo(true);
+        }
+      });
+      srcLangRow.append(srcLangLbl, srcLangSel);
+
+      // Target language selector (default: Vietnamese)
+      const langRow = document.createElement('div');
+      langRow.className = '__yt_mac_vs_row__';
+      const langLbl = document.createElement('label');
+      langLbl.textContent = 'Ngôn ngữ đích';
+      const langSel = document.createElement('select');
+      langSel.id = '__yt_mac_vs_target_lang__';
+      langSel.className = '__yt_mac_vs_select__';
+      for (const item of TARGET_LANGUAGES) {
+        const opt = document.createElement('option');
+        opt.value = item.code;
+        opt.textContent = item.label;
+        langSel.appendChild(opt);
+      }
+      langSel.value = settings.target_lang || 'vi';
+      langSel.addEventListener('change', () => {
+        settings.target_lang = langSel.value || 'vi';
+        saveSettings();
+        if (isAnyOverlayEnabled() || settings.sidebar_open) {
+          requestSubtitlesForCurrentVideo(true);
+        }
+      });
+      langRow.append(langLbl, langSel);
 
       // Independent Original subtitle toggle
       const biRow = document.createElement('div');
@@ -1075,13 +1152,13 @@
       });
       biRow.append(biLbl, biChk);
 
-      // Vietsub style section (visible when Vietsub is ON)
+      // Translated subtitle style section (visible when Translated subtitle is ON)
       const viSec = document.createElement('div');
       viSec.id = '__yt_mac_vs_vi_section__';
       viSec.style.display = settings.enabled ? 'block' : 'none';
       const viTitle = document.createElement('div');
       viTitle.className = '__yt_mac_vs_sec_title__';
-      viTitle.textContent = 'Phụ đề tiếng Việt (kéo thả trên video)';
+      viTitle.textContent = 'Phụ đề dịch (kéo thả trên video)';
       const viStyleSec = buildStyleControlsSection('', 'text_color', 'font_size', 'bg_color', 'bg_opacity', 14, 42);
       viSec.append(viTitle, viStyleSec);
 
@@ -1139,8 +1216,9 @@
 
       btnRow.append(sbBtn, resetPosBtn);
 
-      popup.append(hdr, status, enableRow, biRow, viSec, origSec, btnRow);
+      popup.append(hdr, status, biRow, srcLangRow, enableRow, langRow, origSec, viSec, btnRow);
       player.appendChild(popup);
+      updateSourceLangDropdown();
       updateStatusUi();
     } else if (popup.parentNode !== player) {
       player.appendChild(popup);
@@ -1195,7 +1273,7 @@
         sbSwapBtn.classList.toggle('active', Boolean(settings.sidebar_highlight_orig));
         sbSwapBtn.title = settings.sidebar_highlight_orig
           ? 'Đang nổi bật: Phụ đề gốc (bấm để đổi sang bản dịch)'
-          : 'Đang nổi bật: Bản dịch tiếng Việt (bấm để đổi sang phụ đề gốc)';
+          : 'Đang nổi bật: Bản dịch (bấm để đổi sang phụ đề gốc)';
       };
       syncSwapUi();
       sbSwapBtn.addEventListener('click', () => {
@@ -1291,7 +1369,9 @@
         settings.sidebar_open = false;
         saveSettings();
         syncSidebarVisibility();
-        const sbBtn = document.getElementById('__yt_mac_vs_sidebar_btn__');
+        const langSel = document.getElementById('__yt_mac_vs_target_lang__');
+    if (langSel) langSel.value = settings.target_lang || 'vi';
+    const sbBtn = document.getElementById('__yt_mac_vs_sidebar_btn__');
         if (sbBtn) {
           sbBtn.textContent = 'Mở Sidebar';
           sbBtn.classList.remove('active');
@@ -1470,7 +1550,7 @@
         currentMessage ||
         (settings.enabled
           ? 'Đang chuẩn bị phụ đề...'
-          : 'Bật Vietsub để tải phụ đề cho video này.');
+          : 'Bật phụ đề dịch để tải phụ đề cho video này.');
       list.appendChild(empty);
       return;
     }
@@ -1569,10 +1649,35 @@
   }
   window.__YT_MAC_TOGGLE_VIETSUB_POPUP__ = toggleVietsubPopup;
 
-  // Tier 2 fallback: harvest original-language captions from #movie_player
+  function isLiveStream() {
+    try {
+      const player = document.getElementById('movie_player');
+      if (player) {
+        if (player.querySelector('.ytp-live')) return true;
+        if (typeof player.getPlayerResponse === 'function') {
+          const pr = player.getPlayerResponse();
+          if (pr && pr.videoDetails && pr.videoDetails.isLive === true) return true;
+          const lbd =
+            pr &&
+            pr.microformat &&
+            pr.microformat.playerMicroformatRenderer &&
+            pr.microformat.playerMicroformatRenderer.liveBroadcastDetails;
+          if (lbd && lbd.isLiveNow === true) return true;
+        }
+      }
+      const v = getActiveVideo();
+      if (v && v.duration === Infinity) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  // Tier 2 fallback: harvest original-language captions from #movie_player;
+  // if #movie_player also has no CC, escalate to Tier 3 Offline Whisper Native STT (VOD only)!
   async function tryWebViewCaptionFallback(videoId) {
     if (triedWebViewFallbackFor === videoId) return;
     triedWebViewFallbackFor = videoId;
+    const v = getActiveVideo();
+    const curSec = v && isFinite(v.currentTime) ? v.currentTime : 0;
     try {
       const player = document.getElementById('movie_player');
       const pr = player && typeof player.getPlayerResponse === 'function'
@@ -1583,70 +1688,224 @@
         pr.captions &&
         pr.captions.playerCaptionsTracklistRenderer &&
         pr.captions.playerCaptionsTracklistRenderer.captionTracks;
-      if (!Array.isArray(tracks) || !tracks.length) return;
+      if (Array.isArray(tracks) && tracks.length) {
+        const langBase = (t) => String((t && t.languageCode) || '').toLowerCase().split('-')[0];
+        const hasManual = tracks.some((t) => t.kind !== 'asr');
+        // Detect true original spoken language (default audioTrack -> confirmed single ASR -> title script)
+        let origFamily = '';
+        try {
+          const fmts = pr && pr.streamingData && pr.streamingData.adaptiveFormats;
+          if (Array.isArray(fmts)) {
+            const defFmt = fmts.find((f) => f && f.audioTrack && f.audioTrack.audioIsDefault);
+            if (defFmt && defFmt.audioTrack && defFmt.audioTrack.id) {
+              origFamily = String(defFmt.audioTrack.id).split('.')[0].split('-')[0].toLowerCase();
+            }
+          }
+          if (!origFamily) {
+            const asrs = tracks.filter((t) => t.kind === 'asr');
+            if (asrs.length === 1 && asrs[0].languageCode) {
+              const asrBase = langBase(asrs[0]);
+              const manualConfirms = tracks.some((t) => t.kind !== 'asr' && langBase(t) === asrBase);
+              if (!hasManual || manualConfirms) {
+                origFamily = asrBase;
+              }
+            }
+          }
+          if (!origFamily && pr && pr.videoDetails && pr.videoDetails.title) {
+            const ttl = String(pr.videoDetails.title);
+            if (/[\u3040-\u30FF]/.test(ttl)) origFamily = 'ja';
+            else if (/[\uAC00-\uD7AF]/.test(ttl)) origFamily = 'ko';
+            else if (/[\u4E00-\u9FFF]/.test(ttl)) origFamily = 'zh';
+            else if (/[\u0E00-\u0E7F]/.test(ttl)) origFamily = 'th';
+            else if (/[\u0400-\u04FF]/.test(ttl)) origFamily = 'ru';
+          }
+        } catch (_) {}
 
-      // Prefer original non-vi track so bilingual mode always has both original & Vietnamese
-      const picked =
-        tracks.find((t) => t.kind !== 'asr' && String(t.languageCode || '').startsWith('en')) ||
-        tracks.find((t) => t.kind !== 'asr' && !String(t.languageCode || '').startsWith('vi')) ||
-        tracks.find((t) => t.kind === 'asr' && !String(t.languageCode || '').startsWith('vi')) ||
-        tracks[0];
-      if (!picked || !picked.baseUrl) return;
-
-      const url = picked.baseUrl.includes('fmt=')
-        ? picked.baseUrl
-        : `${picked.baseUrl}${picked.baseUrl.includes('?') ? '&' : '?'}fmt=json3`;
-      const resp = await fetch(url, { credentials: 'include' });
-      if (!resp.ok) return;
-      const json3 = await resp.json();
-      const events = Array.isArray(json3.events) ? json3.events : [];
-      const rawCues = [];
-      for (const ev of events) {
-        if (ev.aAppend || typeof ev.tStartMs !== 'number' || !Array.isArray(ev.segs)) continue;
-        const text = ev.segs
-          .map((s) => s.utf8 || '')
-          .join('')
-          .replace(/\s+/g, ' ')
-          .trim();
-        if (!text) continue;
-        const start = ev.tStartMs / 1000;
-        const dur = (typeof ev.dDurationMs === 'number' ? ev.dDurationMs : 2000) / 1000;
-        rawCues.push({ start_sec: start, end_sec: start + dur, text });
+        let picked = null;
+        if (currentSourceOverride && currentSourceOverride !== 'auto') {
+          if (currentSourceOverride.startsWith('asr:')) {
+            const want = currentSourceOverride.slice(4).toLowerCase();
+            picked = tracks.find((t) => t.kind === 'asr' && String(t.languageCode || '').toLowerCase() === want);
+          } else {
+            const want = currentSourceOverride.toLowerCase();
+            picked =
+              tracks.find((t) => t.kind !== 'asr' && String(t.languageCode || '').toLowerCase() === want) ||
+              tracks.find((t) => String(t.languageCode || '').toLowerCase() === want);
+          }
+        }
+        if (!picked) {
+          picked =
+            (origFamily && tracks.find((t) => t.kind !== 'asr' && langBase(t) === origFamily)) ||
+            tracks.find((t) => t.kind !== 'asr') ||
+            (origFamily && tracks.find((t) => t.kind === 'asr' && langBase(t) === origFamily)) ||
+            tracks[0];
+        }
+        if (picked && picked.baseUrl) {
+          const url = picked.baseUrl.includes('fmt=')
+            ? picked.baseUrl
+            : `${picked.baseUrl}${picked.baseUrl.includes('?') ? '&' : '?'}fmt=json3`;
+          const resp = await fetch(url, { credentials: 'include' });
+          if (resp.ok) {
+            const json3 = await resp.json();
+            const events = Array.isArray(json3.events) ? json3.events : [];
+            const rawCues = [];
+            for (const ev of events) {
+              if (ev.aAppend || typeof ev.tStartMs !== 'number' || !Array.isArray(ev.segs)) continue;
+              const text = ev.segs
+                .map((s) => s.utf8 || '')
+                .join('')
+                .replace(/\s+/g, ' ')
+                .trim();
+              if (!text) continue;
+              const start = ev.tStartMs / 1000;
+              const dur = (typeof ev.dDurationMs === 'number' ? ev.dDurationMs : 2000) / 1000;
+              rawCues.push({ start_sec: start, end_sec: start + dur, text });
+            }
+            if (rawCues.length) {
+              postIpc({
+                type: 'subtitle_fetch',
+                video_id: videoId,
+                start_sec: curSec,
+                target_lang: settings.target_lang || 'vi',
+                fallback_cues: rawCues,
+                fallback_lang: picked.languageCode || 'auto',
+                allow_stt: false,
+              });
+              return;
+            }
+          }
+        }
       }
-      if (!rawCues.length) return;
-      const v = getActiveVideo();
-      postIpc({
-        type: 'subtitle_fetch',
-        video_id: videoId,
-        start_sec: v && isFinite(v.currentTime) ? v.currentTime : 0,
-        fallback_cues: rawCues,
-        fallback_lang: picked.languageCode || 'auto',
-      });
     } catch (_) {}
+
+    // Disable automatic Whisper AI on live streams to avoid wasting CPU/GPU/RAM
+    if (isLiveStream()) {
+      if (videoId === currentVideoId) {
+        currentStatus = 'live_unsupported';
+        currentMessage = 'Chưa hỗ trợ Whisper AI cho video phát trực tiếp (Live).';
+        updateStatusUi();
+        renderSidebarItems();
+      }
+      return;
+    }
+
+    // Neither Tier 1 nor Tier 2 found any CC -> trigger Tier 3 Offline Whisper Native STT!
+    postIpc({
+      type: 'subtitle_fetch',
+      video_id: videoId,
+      start_sec: curSec,
+      target_lang: settings.target_lang || 'vi',
+      fallback_cues: null,
+      fallback_lang: null,
+      allow_stt: true,
+    });
+  }
+
+  function readPlayerCaptionTracks() {
+    try {
+      const player = document.getElementById('movie_player');
+      const pr = player && typeof player.getPlayerResponse === 'function'
+        ? player.getPlayerResponse()
+        : window.ytInitialPlayerResponse;
+      const tracks =
+        pr &&
+        pr.captions &&
+        pr.captions.playerCaptionsTracklistRenderer &&
+        pr.captions.playerCaptionsTracklistRenderer.captionTracks;
+      if (!Array.isArray(tracks) || !tracks.length) return [];
+      return tracks.map((t) => {
+        const isAsr = t.kind === 'asr';
+        const lang = String(t.languageCode || 'und');
+        const rawName =
+          (t.name && (t.name.simpleText || (Array.isArray(t.name.runs) && t.name.runs[0] && t.name.runs[0].text))) ||
+          '';
+        return {
+          code: isAsr ? `asr:${lang}` : lang,
+          label: rawName ? String(rawName).trim() : isAsr ? `${lang} (Auto)` : lang,
+          is_asr: isAsr,
+        };
+      });
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function updateSourceLangDropdown() {
+    const sel = document.getElementById('__yt_mac_vs_source_lang__');
+    if (!sel) return;
+    const tracks = currentAvailableTracks.length ? currentAvailableTracks : readPlayerCaptionTracks();
+    sel.textContent = '';
+
+    const autoOpt = document.createElement('option');
+    autoOpt.value = 'auto';
+    const detected =
+      currentDetectedSourceLang &&
+      currentDetectedSourceLang !== 'auto' &&
+      currentDetectedSourceLang !== 'und'
+        ? currentDetectedSourceLang
+        : '';
+    autoOpt.textContent = detected ? `Auto detect (${detected})` : 'Auto detect';
+    sel.appendChild(autoOpt);
+
+    const seen = new Set();
+    for (const t of tracks) {
+      if (!t || !t.code || seen.has(t.code)) continue;
+      seen.add(t.code);
+      const opt = document.createElement('option');
+      opt.value = t.code;
+      opt.textContent = t.label || t.code;
+      sel.appendChild(opt);
+    }
+
+    if (currentSourceOverride !== 'auto' && !seen.has(currentSourceOverride)) {
+      currentSourceOverride = 'auto';
+    }
+    sel.value = currentSourceOverride;
+  }
+
+  function currentCacheKey(vid) {
+    return `${vid}:${currentSourceOverride || 'auto'}:${settings.target_lang || 'vi'}`;
   }
 
   function requestSubtitlesForCurrentVideo(force) {
     const vid = getWatchVideoId();
     if (!vid) {
       currentVideoId = null;
+      currentSourceOverride = 'auto';
+      currentAvailableTracks = [];
+      currentDetectedSourceLang = '';
       currentCues = [];
       activeCueIndex = -1;
       currentStatus = 'idle';
       currentMessage = '';
+      updateSourceLangDropdown();
       syncSidebarVisibility();
       return;
     }
 
+    if (vid !== currentVideoId) {
+      currentSourceOverride = 'auto';
+      currentAvailableTracks = readPlayerCaptionTracks();
+      currentDetectedSourceLang = '';
+      updateSourceLangDropdown();
+    }
+
     if (!isAnyOverlayEnabled() && !settings.sidebar_open) return;
 
-    // Instant 0ms restore from per-videoId in-memory cache ONLY when translation is complete ("ready")
-    if (!force && cuesCacheByVideoId.has(vid)) {
-      const hit = cuesCacheByVideoId.get(vid);
+    // Instant 0ms restore from per-(videoId, sourceOverride, targetLang) in-memory cache ONLY when "ready"
+    const cKey = currentCacheKey(vid);
+    if (!force && cuesCacheByVideoId.has(cKey)) {
+      const hit = cuesCacheByVideoId.get(cKey);
       if (hit && hit.status === 'ready' && hit.cues && hit.cues.length) {
         currentVideoId = vid;
         currentStatus = hit.status;
         currentMessage = hit.message;
         currentCues = hit.cues;
+        if (Array.isArray(hit.available_tracks) && hit.available_tracks.length) {
+          currentAvailableTracks = hit.available_tracks;
+        }
+        currentDetectedSourceLang = hit.source_lang || '';
+        updateSourceLangDropdown();
         updateStatusUi();
         renderSidebarItems();
         syncActiveSubtitle();
@@ -1657,7 +1916,11 @@
     if (
       !force &&
       vid === currentVideoId &&
-      (currentStatus === 'ready' || currentStatus === 'loading' || currentStatus === 'translating')
+      (currentStatus === 'ready' ||
+        currentStatus === 'loading' ||
+        currentStatus === 'translating' ||
+        currentStatus === 'stt_rolling' ||
+        currentStatus === 'live_unsupported')
     ) {
       return;
     }
@@ -1668,6 +1931,8 @@
     currentStatus = 'loading';
     currentMessage = 'Đang tải phụ đề YouTube...';
     triedWebViewFallbackFor = null;
+    sttInFlight = false;
+    sttCoveredRanges = [];
     updateStatusUi();
     renderSidebarItems();
 
@@ -1676,6 +1941,8 @@
       type: 'subtitle_fetch',
       video_id: vid,
       start_sec: v && isFinite(v.currentTime) ? v.currentTime : 0,
+      target_lang: settings.target_lang || 'vi',
+      source_lang_override: currentSourceOverride === 'auto' ? null : currentSourceOverride,
       fallback_cues: null,
       fallback_lang: null,
     });
@@ -1700,6 +1967,8 @@
     if (enChk) enChk.checked = Boolean(settings.enabled);
     const biChk = document.getElementById('__yt_mac_vs_chk_bilingual__');
     if (biChk) biChk.checked = Boolean(settings.bilingual);
+    const langSel = document.getElementById('__yt_mac_vs_target_lang__');
+    if (langSel) langSel.value = settings.target_lang || 'vi';
     const sbBtn = document.getElementById('__yt_mac_vs_sidebar_btn__');
     if (sbBtn) {
       sbBtn.textContent = settings.sidebar_open ? 'Đóng Sidebar' : 'Mở Sidebar';
@@ -1739,17 +2008,33 @@
         const firstKey = cuesCacheByVideoId.keys().next().value;
         if (firstKey) cuesCacheByVideoId.delete(firstKey);
       }
-      cuesCacheByVideoId.set(payload.video_id, {
-        status: payload.status,
-        message: payload.message || '',
-        cues: payload.cues,
-      });
+      cuesCacheByVideoId.set(
+        `${payload.video_id}:${currentSourceOverride || 'auto'}:${payload.target_lang || settings.target_lang || 'vi'}`,
+        {
+          status: payload.status,
+          message: payload.message || '',
+          cues: payload.cues,
+          source_lang: payload.source_lang || '',
+          available_tracks: Array.isArray(payload.available_tracks) ? payload.available_tracks : [],
+        }
+      );
     }
     if (payload.video_id !== currentVideoId) return;
+    if (payload.target_lang && payload.target_lang !== (settings.target_lang || 'vi')) return;
+    if (Array.isArray(payload.available_tracks) && payload.available_tracks.length) {
+      currentAvailableTracks = payload.available_tracks;
+    }
+    if (payload.source_lang) {
+      currentDetectedSourceLang = payload.source_lang;
+    }
+    updateSourceLangDropdown();
     currentStatus = payload.status || 'idle';
     currentMessage = payload.message || '';
     if (Array.isArray(payload.cues)) {
       currentCues = payload.cues;
+    }
+    if (currentStatus === 'stt_rolling' || currentStatus === 'error' || currentStatus === 'ready') {
+      sttInFlight = false;
     }
     updateStatusUi();
     renderSidebarItems();
@@ -1757,8 +2042,156 @@
 
     if (currentStatus === 'no_captions') {
       tryWebViewCaptionFallback(payload.video_id);
+    } else if (currentStatus === 'stt_rolling') {
+      pumpMseSttWindow();
     }
   };
+
+  function recordSttRange(startSec, endSec) {
+    if (!(endSec > startSec)) return;
+    sttCoveredRanges.push([startSec, endSec]);
+    sttCoveredRanges.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const r of sttCoveredRanges) {
+      if (!merged.length || r[0] > merged[merged.length - 1][1] + 0.5) {
+        merged.push([r[0], r[1]]);
+      } else {
+        merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], r[1]);
+      }
+    }
+    sttCoveredRanges = merged;
+  }
+
+  function nextUncoveredSttStart(curSec) {
+    let target = Math.max(0, curSec - 0.5);
+    for (const [a, b] of sttCoveredRanges) {
+      if (target >= a - 0.5 && target < b) {
+        target = b;
+      }
+    }
+    return target;
+  }
+
+  let sharedDecodeCtx = null;
+  let lastSttTailPcm = null; // { videoId, endSec, pcm16: Int16Array }
+
+  function uint8ToBase64(u8) {
+    let bin = '';
+    const step = 0x8000;
+    for (let i = 0; i < u8.length; i += step) {
+      bin += String.fromCharCode.apply(null, u8.subarray(i, i + step));
+    }
+    return btoa(bin);
+  }
+
+  async function decodeAudioBytesTo16kPcm(bytes) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedDecodeCtx) {
+      sharedDecodeCtx = new AudioCtx();
+    }
+    const copy = bytes.slice().buffer;
+    const audioBuf = await sharedDecodeCtx.decodeAudioData(copy);
+    const numCh = audioBuf.numberOfChannels || 1;
+    const srcLen = audioBuf.length;
+    const srcRate = audioBuf.sampleRate || 48000;
+    const durationSec = audioBuf.duration || srcLen / srcRate;
+
+    const mono = new Float32Array(srcLen);
+    for (let ch = 0; ch < numCh; ch++) {
+      const chData = audioBuf.getChannelData(ch);
+      for (let i = 0; i < srcLen; i++) {
+        mono[i] += chData[i] / numCh;
+      }
+    }
+
+    const ratio = srcRate / 16000;
+    const outLen = Math.floor(srcLen / ratio);
+    const pcm16 = new Int16Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const pos = i * ratio;
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const s0 = mono[idx] || 0;
+      const s1 = idx + 1 < srcLen ? mono[idx + 1] : s0;
+      const sample = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
+      pcm16[i] = sample < 0 ? Math.round(sample * 32768) : Math.round(sample * 32767);
+    }
+    return { pcm16, durationSec };
+  }
+
+  async function pumpMseSttWindow() {
+    if (currentStatus !== 'stt_rolling' || sttInFlight) return;
+    if (isLiveStream()) return;
+    if (!currentVideoId || (!isAnyOverlayEnabled() && !settings.sidebar_open)) return;
+    if (typeof window.__YT_MAC_GET_MSE_AUDIO_BYTES__ !== 'function') return;
+
+    const v = getActiveVideo();
+    if (!v) return;
+    const curSec = isFinite(v.currentTime) ? v.currentTime : 0;
+    const uncoveredStart = nextUncoveredSttStart(curSec);
+
+    // Transcribe up to 120s ahead of playback so subtitles are ALWAYS ready before the speaker talks!
+    if (uncoveredStart > curSec + 120.0) return;
+
+    // Fast 10s bootstrap window when viewer is waiting right at curSec; 20s rolling windows ahead
+    const isUrgent = uncoveredStart <= curSec + 8.0;
+    const targetDur = isUrgent ? 10 : 20;
+
+    const win = window.__YT_MAC_GET_MSE_AUDIO_BYTES__(currentVideoId, uncoveredStart, targetDur);
+    if (!win || !win.bytes || win.bytes.byteLength < 512) return;
+
+    sttInFlight = true;
+    const vid = currentVideoId;
+    try {
+      const decoded = await decodeAudioBytesTo16kPcm(win.bytes);
+      if (!decoded || !decoded.pcm16 || decoded.durationSec < 1.0 || vid !== currentVideoId) {
+        sttInFlight = false;
+        return;
+      }
+      const exactEnd = win.windowStartSec + decoded.durationSec;
+      // Avoid spinning if the only available chunk doesn't advance past uncoveredStart yet
+      if (exactEnd <= uncoveredStart + 0.5) {
+        sttInFlight = false;
+        return;
+      }
+
+      // Prepend 1.5s PCM tail from the previous contiguous window so words crossing Cluster edges
+      // are never cut in half, without re-decoding or re-transcribing a full 10s Cluster!
+      let sendStartSec = win.windowStartSec;
+      let sendPcm = decoded.pcm16;
+      if (
+        lastSttTailPcm &&
+        lastSttTailPcm.videoId === vid &&
+        Math.abs(lastSttTailPcm.endSec - win.windowStartSec) < 0.35
+      ) {
+        const tail = lastSttTailPcm.pcm16;
+        const combined = new Int16Array(tail.length + decoded.pcm16.length);
+        combined.set(tail, 0);
+        combined.set(decoded.pcm16, tail.length);
+        sendPcm = combined;
+        sendStartSec = Math.max(0, win.windowStartSec - tail.length / 16000.0);
+      }
+
+      const tailSamples = Math.min(decoded.pcm16.length, 24000); // 1.5s @ 16kHz
+      lastSttTailPcm = {
+        videoId: vid,
+        endSec: exactEnd,
+        pcm16: decoded.pcm16.slice(decoded.pcm16.length - tailSamples),
+      };
+
+      recordSttRange(win.windowStartSec, exactEnd);
+      postIpc({
+        type: 'subtitle_stt_window',
+        video_id: vid,
+        window_start_sec: sendStartSec,
+        target_lang: settings.target_lang || 'vi',
+        pcm_i16_b64: uint8ToBase64(new Uint8Array(sendPcm.buffer)),
+      });
+    } catch (_) {
+      sttInFlight = false;
+    }
+  }
 
   function mountVietsubButton() {
     const rightControls = document.querySelector('#movie_player .ytp-right-controls');
@@ -1772,8 +2205,8 @@
       btn = document.createElement('button');
       btn.id = '__yt_mac_vietsub_btn__';
       btn.className = 'ytp-button';
-      btn.title = 'Vietsub Subtitle';
-      btn.setAttribute('aria-label', 'Vietsub Subtitle');
+      btn.title = 'Phụ đề dịch';
+      btn.setAttribute('aria-label', 'Phụ đề dịch');
 
       const pill = document.createElement('span');
       pill.className = '__yt_mac_vs_pill__';
@@ -1920,6 +2353,9 @@
     setInterval(() => {
       mountVietsubButton();
       syncActiveSubtitle();
+      if (currentStatus === 'stt_rolling') {
+        pumpMseSttWindow();
+      }
     }, 150);
     mountVietsubButton();
     syncSidebarVisibility();
