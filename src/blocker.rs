@@ -12,6 +12,7 @@ pub const CONTENT_RULES_JSON: &str = include_str!("../assets/content_rules.json"
 pub const ADBLOCK_SCRIPT: &str = include_str!("../assets/scripts/adblock_inject.js");
 pub const SPONSORBLOCK_SCRIPT: &str = include_str!("../assets/scripts/sponsorblock.js");
 pub const HYBRID_PLAYER_SCRIPT: &str = include_str!("../assets/scripts/hybrid_player.js");
+pub const VIETSUB_SCRIPT: &str = include_str!("../assets/scripts/vietsub.js");
 
 /// Compile and attach Apple's native WKContentRuleList to the given WKWebView,
 /// and enable native macOS video features (Fullscreen, Picture-in-Picture).

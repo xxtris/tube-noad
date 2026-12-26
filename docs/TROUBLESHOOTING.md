@@ -187,5 +187,16 @@ When opening mid-video URLs (`&t=29s`, `&t=349s`) or hitting an `IOS` InnerTube 
 * **Microphone / Voice Search (`scripts/package_app.sh`):** Added `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` to `Info.plist` so macOS displays the Microphone permission prompt and lists TubeNoad under **System Settings → Privacy & Security → Microphone**.
 * **Clear Browser Cache (`src/menu.rs`, `src/main.rs`):** Added **Clear Cache & Cookies** under the **AdBlock** menu calling `webview.clear_all_browsing_data()`, clearing Rust InnerTube/SponsorBlock caches, and reloading YouTube cleanly.
 
+---
+
+## Issue 17: Vietsub Subtitles, Google `HTTP 429` Fallback & Sidebar UX
+
+### Key Findings & Solutions (`src/subtitle.rs`, `assets/scripts/vietsub.js`, `src/menu.rs`)
+1. **Google Translate GTX `HTTP 429` Rate Limits:** Rapid batching against `translate.googleapis.com` triggers temporary IP `429` blocks (also affecting YouTube `&tlang=vi`). Solved with a **4-tier free fallback chain**: YouTube manual `vi` / `&tlang=vi` → **Microsoft Bing Translator v3** (`https://www.bing.com/ttranslatev3`, LLM-powered, ≤ 880 chars/batch with auto-refreshed tokens) → Google GTX → **MyMemory**. Disk cache (`subtitles_cache/`, up to 100 videos) is only written when translation actually succeeds, and JS memory cache only short-circuits on `status === 'ready'`.
+2. **Bilingual Original Language Preservation:** Selecting a manual `vi` track as `source` made `original === translated` and hid original text. Fixed by always selecting the original spoken language track as `source`, allowing independent **Vietsub** and **Original** overlays (each with its own color, size, background, and clamped drag-and-drop position persisted in `config.json`).
+3. **Delhi Modern Player Bar Mounting:** In YouTube's Delhi Modern UI, `.ytp-miniplayer-button` / `.ytp-size-button` sit inside nested containers under `.ytp-right-controls`. Always insert custom buttons into `(insertBeforeEl && insertBeforeEl.parentNode) || rightControls` with compact `34×34px` circular chips so adjacent badges (like `4K`) are never clipped.
+4. **Sidebar Scroll Isolation & Clean Text:** Replaced `el.scrollIntoView()` with `list.scrollTo({ top: targetTop })` so sidebar auto-scroll never shifts the outer YouTube page; stripped ASR `>>` / `>>>` chevrons; moved seek to a dedicated right-side `▶` button so users can select/copy subtitle text freely; and added `.srt`/`.vtt`/`.txt` export via Rust IPC to `dirs::download_dir()`.
+
+
 
 

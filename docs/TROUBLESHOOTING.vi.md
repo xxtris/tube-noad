@@ -187,5 +187,16 @@ Khi mở video có mốc thời gian giữa chừng (`&t=29s`, `&t=349s`) hoặc
 * **Quyền Micrô (`scripts/package_app.sh`):** Bổ sung `NSMicrophoneUsageDescription` và `NSSpeechRecognitionUsageDescription` vào `Info.plist` để macOS hiện hộp thoại xin quyền và hiển thị TubeNoad trong **System Settings → Privacy & Security → Microphone**.
 * **Xóa cache trình duyệt (`src/menu.rs`, `src/main.rs`):** Thêm mục **Xóa cache trình duyệt (Clear Cache & Cookies)** trong menu **AdBlock** gọi `webview.clear_all_browsing_data()`, xóa cache InnerTube/SponsorBlock phía Rust và tải lại trang.
 
+---
+
+## Vấn đề 17: Phụ đề Vietsub, lỗi `HTTP 429` Google Translate & UX Sidebar
+
+### Phát hiện & Cách xử lý (`src/subtitle.rs`, `assets/scripts/vietsub.js`, `src/menu.rs`)
+1. **Lỗi `HTTP 429` từ Google Translate GTX:** Gửi nhiều lô liên tiếp tới `translate.googleapis.com` dễ bị giới hạn IP `429` (ảnh hưởng luôn `&tlang=vi`). Đã xử lý bằng **chuỗi dịch 4 tầng miễn phí tự động fallback**: YouTube `vi` / `&tlang=vi` → **Microsoft Bing Translator v3** (`ttranslatev3` có LLM, ≤ 880 ký tự/lô, tự làm mới token) → Google GTX → **MyMemory**. Chỉ ghi cache đĩa (`subtitles_cache/`, tối đa 100 video) khi dịch thực sự thành công, và cache RAM JS chỉ trả về khi `status === 'ready'`.
+2. **Bảo toàn ngôn ngữ gốc cho Song ngữ:** Luôn ưu tiên chọn track ngôn ngữ nói gốc làm `source`, tách độc lập **Hiện phụ đề Vietsub** và **Hiện phụ đề gốc** (mỗi khung chỉnh màu, cỡ chữ, nền và kéo thả khóa biên trong `#movie_player`, lưu tọa độ `%` vào `config.json`).
+3. **Gắn nút trên thanh player Delhi Modern:** Luôn chèn nút tùy chỉnh vào `(insertBeforeEl && insertBeforeEl.parentNode) || rightControls` với kích thước chip tròn `34×34px` để không che nhãn `4K` hay các nút bên cạnh.
+4. **Cô lập cuộn Sidebar & làm sạch phụ đề:** Thay `el.scrollIntoView()` bằng `list.scrollTo(...)` để auto-scroll không làm cuộn trang YouTube bên ngoài; xóa sạch ký tự `>>` / `>>>` từ phụ đề ASR; tách nút tua `▶` sang bên phải mỗi dòng để copy text thoải mái; hỗ trợ xuất `.srt`/`.vtt`/`.txt` qua Rust IPC vào thư mục Downloads và tách riêng menu **Subtitles**.
+
+
 
 

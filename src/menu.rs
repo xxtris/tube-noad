@@ -22,6 +22,12 @@ pub struct AppMenus {
     pub open_ad_log: MenuItem,
     pub clear_ad_log: MenuItem,
     pub clear_browser_cache: MenuItem,
+    // Dedicated Subtitles menu items
+    pub toggle_vietsub: CheckMenuItem,
+    pub toggle_orig_sub: CheckMenuItem,
+    pub toggle_sub_sidebar: CheckMenuItem,
+    pub open_sub_cache_dir: MenuItem,
+    pub clear_sub_cache: MenuItem,
 }
 
 pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
@@ -148,7 +154,38 @@ pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
         &clear_browser_cache,
     ]);
 
-    let _ = menu.append_items(&[&nav_menu, &features_menu]);
+    // Subtitles Menu (separated from AdBlock)
+    let subtitles_menu = Submenu::new("Subtitles", true);
+    let toggle_vietsub = CheckMenuItem::new(
+        "Hiện phụ đề Vietsub",
+        true,
+        config.subtitle.enabled,
+        None,
+    );
+    let toggle_orig_sub = CheckMenuItem::new(
+        "Hiện phụ đề gốc",
+        true,
+        config.subtitle.bilingual,
+        None,
+    );
+    let toggle_sub_sidebar = CheckMenuItem::new(
+        "Mở Sidebar phụ đề",
+        true,
+        config.subtitle.sidebar_open,
+        None,
+    );
+    let open_sub_cache_dir = MenuItem::new("Mở thư mục cache phụ đề", true, None);
+    let clear_sub_cache = MenuItem::new("Xóa cache phụ đề", true, None);
+    let _ = subtitles_menu.append_items(&[
+        &toggle_vietsub,
+        &toggle_orig_sub,
+        &toggle_sub_sidebar,
+        &PredefinedMenuItem::separator(),
+        &open_sub_cache_dir,
+        &clear_sub_cache,
+    ]);
+
+    let _ = menu.append_items(&[&nav_menu, &features_menu, &subtitles_menu]);
 
     // Window Menu (macOS)
     #[cfg(target_os = "macos")]
@@ -176,5 +213,10 @@ pub fn build_menu_bar(config: &AppConfig) -> AppMenus {
         open_ad_log,
         clear_ad_log,
         clear_browser_cache,
+        toggle_vietsub,
+        toggle_orig_sub,
+        toggle_sub_sidebar,
+        open_sub_cache_dir,
+        clear_sub_cache,
     }
 }

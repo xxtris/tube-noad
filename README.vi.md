@@ -31,7 +31,12 @@ Mọi bản build mới từ GitHub Actions đều được tự động cập n
    * Cơ chế dự phòng (fallback): tự động tắt tiếng, tua nhanh, gửi chuỗi sự kiện click thật lên nút **Skip Ad**, khôi phục âm thanh sau quảng cáo, ẩn ô trống thẻ Sponsored (`:has()`) và xóa khung thông báo gián đoạn (`<yt-ephemeral-actions>`, `<snackbar-view-model>`).
 3. **Tầng SponsorBlock (`src/sponsorblock.rs` + `assets/scripts/sponsorblock.js`):**
    * Backend Rust gọi API `sponsor.ajay.app` bằng SHA-256 hash prefix (bảo vệ quyền riêng tư), cache trong bộ nhớ và tự động tua qua các đoạn nhà tài trợ, tự quảng cáo, nhắc tương tác, intro, outro.
-4. **Trải nghiệm bản địa & Theo dõi lỗi cục bộ (`src/menu.rs`, `src/config.rs`, `src/tracker.rs`):**
+4. **Phụ đề Vietsub, Song ngữ & Sidebar theo thời gian (`src/subtitle.rs` + `assets/scripts/vietsub.js`):**
+   * Menu **`Subtitles`** tách riêng khỏi AdBlock và nút icon `#bdff04` gọn gàng trên cả thanh điều khiển gốc YouTube lẫn Fast Player.
+   * **Chuỗi dịch 4 tầng miễn phí tự động dự phòng:** Phụ đề `vi` gốc / `&tlang=vi` YouTube → **Microsoft Bing Translator v3 (LLM)** → Google Translate GTX → **MyMemory**, ưu tiên dịch đúng đoạn đang xem theo con trỏ phát và lưu cache đĩa cục bộ theo `video_id` (`subtitles_cache/`, tối đa 100 video, tải lại `0ms`).
+   * **2 khung phụ đề độc lập (Vietsub & Phụ đề gốc):** Bật/tắt độc lập, chỉnh riêng màu chữ, cỡ chữ, màu nền & độ mờ, **kéo thả (drag & drop)** tự do trong khung video và lưu vị trí cho lần mở sau.
+   * **Sidebar phụ đề theo timestamp:** Chuyển vị trí **Bên phải ↔ Ngay bên dưới video**, nút **Song ngữ** riêng, nút **đảo dòng nổi bật (`⇅`)**, nút **`▶`** bên phải từng dòng để tua (bôi đen copy thoải mái không tua nhầm), auto-scroll cô lập không làm nhảy trang ngoài, và **Xuất file `.srt` / `.vtt` / `.txt`** trực tiếp vào thư mục Downloads.
+5. **Trải nghiệm bản địa & Theo dõi lỗi cục bộ (`src/menu.rs`, `src/config.rs`, `src/tracker.rs`):**
    * Thanh menu macOS/Windows đầy đủ (`Cmd`/`Ctrl`, bật/tắt AdBlock, SponsorBlock, Fast Player, Ẩn Shorts), hỗ trợ mở trực tiếp **YouTube Music / YouTube Kids / YouTube Studio** trong app kèm nút **Back / Forward** trên thanh điều hướng, logo riêng trên Dock/Titlebar/Taskbar, và lưu profile WebView2 cố định tại `%APPDATA%\tubenoad\webview2` trên Windows.
    * **Tracking cục bộ (`ad_events.jsonl`):** Tự động ghi nhận sự kiện mỗi khi quảng cáo lọt qua (`ad_shown`), cảnh báo Anti-Adblock (`interruption_detected`, `enforcement_popup`) hoặc bị trễ phát ≥ 4 giây (`playback_delay`) vào file cục bộ (`~/Library/Application Support/tubenoad/ad_events.jsonl` trên macOS, `%APPDATA%\tubenoad\ad_events.jsonl` trên Windows; xoay vòng tự động ở 2 MB). Không gửi dữ liệu ra máy chủ bên ngoài.
 

@@ -31,7 +31,12 @@ Every push to `main` automatically builds and updates the latest macOS and Windo
    * Fallback protection: automatically mutes, fast-forwards, clicks Skip buttons with full pointer/mouse events, restores audio afterward, hides Sponsored grid parent containers (`:has()`), and removes interruption snackbars (`<yt-ephemeral-actions>`, `<snackbar-view-model>`).
 3. **SponsorBlock Integration (`src/sponsorblock.rs` + `assets/scripts/sponsorblock.js`):**
    * Async Rust backend queries `https://sponsor.ajay.app/api/skipSegments/{sha256_prefix}` using privacy-preserving SHA-256 hash prefixes with in-memory caching, and skips sponsor, self-promo, interaction, intro, and outro segments automatically.
-4. **Native Desktop Experience & Local Diagnostic Tracking (`src/menu.rs`, `src/config.rs`, `src/tracker.rs`):**
+4. **Vietsub Subtitles, Bilingual Overlays & Transcript Sidebar (`src/subtitle.rs` + `assets/scripts/vietsub.js`):**
+   * Dedicated **`Subtitles`** menu (separate from AdBlock) and compact `#bdff04` icon button on both Native YouTube and Fast Player bars.
+   * **4-tier free auto-fallback translation:** YouTube manual `vi` / `&tlang=vi` → **Microsoft Bing Translator v3 (LLM-powered)** → Google Translate GTX → **MyMemory**, with Viewer-First dynamic cursor priority and persistent per-video disk cache (`subtitles_cache/`, up to 100 videos, 0ms reload).
+   * **Independent Vietsub & Original Overlays:** Toggle each independently, customize text color, font size, background color & opacity, and **drag-and-drop** freely inside the video frame with saved positions.
+   * **Timestamp Transcript Sidebar:** Dockable on the **Right** or **Directly Below the video** (with search & header moved to the bottom when docked below), independent Bilingual toggle, **Swap (`⇅`)** highlighted line (Translated ↔ Original), non-destructive right-side **`▶`** jump buttons (easy text selection/copy), isolated internal auto-scroll, and **Export (`.srt`, `.vtt`, `.txt`)** directly to Downloads.
+5. **Native Desktop Experience & Local Diagnostic Tracking (`src/menu.rs`, `src/config.rs`, `src/tracker.rs`):**
    * Native macOS and Windows menu bars (`Cmd`/`Ctrl` shortcuts, AdBlock/SponsorBlock/Hybrid Player/Hide Shorts toggles), in-app navigation for **YouTube Music / YouTube Kids / YouTube Studio** with availability-aware **Back / Forward** header buttons, custom Dock/Titlebar/Taskbar icons, and a persistent Windows WebView2 profile in `%APPDATA%\tubenoad\webview2`.
    * **Local-only event log (`ad_events.jsonl`):** Records slipped ads (`ad_shown`), anti-adblock prompts (`interruption_detected`, `enforcement_popup`), and ≥ 4s playback stalls (`playback_delay`) locally for troubleshooting (`~/Library/Application Support/tubenoad/ad_events.jsonl` on macOS, `%APPDATA%\tubenoad\ad_events.jsonl` on Windows; auto-rotates at 2 MB). Nothing is sent to external servers.
 
@@ -56,14 +61,16 @@ TubeNoad/
 │   ├── icon.ico                   # Multi-size Windows icon (.exe Explorer)
 │   ├── content_rules.json         # WebKit CSS Content Blocker rules
 │   └── scripts/
-│       ├── adblock_inject.js      # JSON pruning, anti-adblock, nav & tracker
+│       ├── adblock_inject.js      # JSON pruning, anti-adblock, nav, Loop/PiP & tracker
 │       ├── hybrid_player.js       # MSE + sidx Fast Player & seamless handoff
-│       └── sponsorblock.js        # IPC bridge & SponsorBlock skipper
+│       ├── sponsorblock.js        # IPC bridge & SponsorBlock skipper
+│       └── vietsub.js             # Vietsub/Bilingual overlays, popup & transcript sidebar
 └── src/
     ├── main.rs                    # Event loop, WebView, IPC, --test-url
     ├── blocker.rs                 # macOS WKContentRuleList loader
     ├── innertube.rs               # Rust IOS InnerTube extractor & chunk proxy
     ├── sponsorblock.rs            # SponsorBlock API client (reqwest + tokio)
+    ├── subtitle.rs                # Multi-provider subtitle extractor, translator & disk cache
     ├── tracker.rs                 # Local JSONL ad/anti-adblock logger
     ├── menu.rs                    # Cross-platform menu bar (muda)
     └── config.rs                  # Persistent JSON configuration
