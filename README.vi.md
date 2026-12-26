@@ -38,6 +38,12 @@ Mọi bản build mới từ GitHub Actions đều được tự động cập n
    * **Whisper AI cuốn chiếu toàn video (không có CC):** Tự động tải 1 lần mô hình `ggml-tiny-q5_1.bin` (~31 MB) về ổ đĩa, lấy luồng âm thanh trực tiếp từ bộ đệm `ManagedMediaSource` / `MediaSource` của `#movie_player` (`audio/webm` Opus & `audio/mp4` AAC, ghép mảnh Cluster không mất byte, giới hạn ≤ 18 MB RAM), nghe trước tới 120 giây với chồng lấn 1.5s PCM bằng Apple Metal GPU / CPU, tự giải phóng RAM sau 60 giây nhàn rỗi (hoặc bấm tay trên menu) và tự động tắt trên video Live.
    * **2 khung phụ đề độc lập (Phụ đề gốc & Phụ đề dịch):** Bật/tắt độc lập, chỉnh riêng màu chữ, cỡ chữ, màu nền & độ mờ, **kéo thả (drag & drop)** tự do trong khung video và lưu vị trí cho lần mở sau.
    * **Sidebar phụ đề theo timestamp:** Chuyển vị trí **Bên phải ↔ Ngay bên dưới video**, nút **Song ngữ** riêng, nút **đảo dòng nổi bật (`⇅`)**, nút **`▶`** bên phải từng dòng để tua (bôi đen copy thoải mái không tua nhầm), auto-scroll cô lập không làm nhảy trang ngoài, và **Xuất file `.srt` / `.vtt` / `.txt`** trực tiếp vào thư mục Downloads.
+
+### Demo Dịch phụ đề & Sidebar
+
+| Phụ đề song ngữ & Popup cấu hình | Sidebar phụ đề theo thời gian |
+|---|---|
+| ![Phụ đề song ngữ và popup cấu hình](docs/images/subtitle-settings-demo.jpg) | ![Sidebar phụ đề theo thời gian](docs/images/subtitle-sidebar-demo.jpg) |
 5. **Trải nghiệm bản địa & Theo dõi lỗi cục bộ (`src/menu.rs`, `src/config.rs`, `src/tracker.rs`):**
    * Thanh menu macOS/Windows đầy đủ (`Cmd`/`Ctrl`, bật/tắt AdBlock, SponsorBlock, Fast Player, Ẩn Shorts), hỗ trợ mở trực tiếp **YouTube Music / YouTube Kids / YouTube Studio** trong app kèm nút **Back / Forward** trên thanh điều hướng, logo riêng trên Dock/Titlebar/Taskbar, và lưu profile WebView2 cố định tại `%APPDATA%\tubenoad\webview2` trên Windows.
    * **Tracking cục bộ (`ad_events.jsonl`):** Tự động ghi nhận sự kiện mỗi khi quảng cáo lọt qua (`ad_shown`), cảnh báo Anti-Adblock (`interruption_detected`, `enforcement_popup`) hoặc bị trễ phát ≥ 4 giây (`playback_delay`) vào file cục bộ (`~/Library/Application Support/tubenoad/ad_events.jsonl` trên macOS, `%APPDATA%\tubenoad\ad_events.jsonl` trên Windows; xoay vòng tự động ở 2 MB). Không gửi dữ liệu ra máy chủ bên ngoài.

@@ -38,6 +38,12 @@ Every push to `main` automatically builds and updates the latest macOS and Windo
    * **Offline Whisper AI Rolling STT (No-CC VODs):** When a VOD has no YouTube CC, lazily downloads `ggml-tiny-q5_1.bin` (~31 MB) once to disk, taps native `#movie_player`'s `ManagedMediaSource` / `MediaSource` audio (`audio/webm` Opus & `audio/mp4` AAC, lossless multi-part Cluster reassembly, bounded ≤ 18 MB RAM) with 1.5s PCM overlap and up to 120s lookahead using Apple Metal GPU / CPU, automatically unloads the model after 60s idle (or via menu) to prevent memory leaks, and automatically skips live streams.
    * **Independent Original & Translated Overlays:** Toggle each independently, customize text color, font size, background color & opacity, and **drag-and-drop** freely inside the video frame with saved positions.
    * **Timestamp Transcript Sidebar:** Dockable on the **Right** or **Directly Below the video** (with search & header moved to the bottom when docked below), independent Bilingual toggle, **Swap (`⇅`)** highlighted line (Translated ↔ Original), non-destructive right-side **`▶`** jump buttons (easy text selection/copy), isolated internal auto-scroll, and **Export (`.srt`, `.vtt`, `.txt`)** directly to Downloads.
+
+### Subtitle Translation Demo
+
+| Bilingual Overlays & Settings Popup | Timestamp Transcript Sidebar |
+|---|---|
+| ![Subtitle Settings Popup & Bilingual Overlays](docs/images/subtitle-settings-demo.jpg) | ![Timestamp Transcript Sidebar](docs/images/subtitle-sidebar-demo.jpg) |
 5. **Native Desktop Experience & Local Diagnostic Tracking (`src/menu.rs`, `src/config.rs`, `src/tracker.rs`):**
    * Native macOS and Windows menu bars (`Cmd`/`Ctrl` shortcuts, AdBlock/SponsorBlock/Hybrid Player/Hide Shorts toggles), in-app navigation for **YouTube Music / YouTube Kids / YouTube Studio** with availability-aware **Back / Forward** header buttons, custom Dock/Titlebar/Taskbar icons, and a persistent Windows WebView2 profile in `%APPDATA%\tubenoad\webview2`.
    * **Local-only event log (`ad_events.jsonl`):** Records slipped ads (`ad_shown`), anti-adblock prompts (`interruption_detected`, `enforcement_popup`), and ≥ 4s playback stalls (`playback_delay`) locally for troubleshooting (`~/Library/Application Support/tubenoad/ad_events.jsonl` on macOS, `%APPDATA%\tubenoad\ad_events.jsonl` on Windows; auto-rotates at 2 MB). Nothing is sent to external servers.
