@@ -187,5 +187,26 @@ Khi mở video có mốc thời gian giữa chừng (`&t=29s`, `&t=349s`) hoặc
 * **Quyền Micrô (`scripts/package_app.sh`):** Bổ sung `NSMicrophoneUsageDescription` và `NSSpeechRecognitionUsageDescription` vào `Info.plist` để macOS hiện hộp thoại xin quyền và hiển thị TubeNoad trong **System Settings → Privacy & Security → Microphone**.
 * **Xóa cache trình duyệt (`src/menu.rs`, `src/main.rs`):** Thêm mục **Xóa cache trình duyệt (Clear Cache & Cookies)** trong menu **AdBlock** gọi `webview.clear_all_browsing_data()`, xóa cache InnerTube/SponsorBlock phía Rust và tải lại trang.
 
+---
+
+## Vấn đề 17: Phụ đề Vietsub, lỗi `HTTP 429` Google Translate & UX Sidebar
+
+### Phát hiện & Cách xử lý (`src/subtitle.rs`, `assets/scripts/vietsub.js`, `src/menu.rs`)
+1. **Lỗi `HTTP 429` từ Google Translate GTX:** Gửi nhiều lô liên tiếp tới `translate.googleapis.com` dễ bị giới hạn IP `429` (ảnh hưởng luôn `&tlang=vi`). Đã xử lý bằng **chuỗi dịch 4 tầng miễn phí tự động fallback**: YouTube `vi` / `&tlang=vi` → **Microsoft Bing Translator v3** (`ttranslatev3` có LLM, ≤ 880 ký tự/lô, tự làm mới token) → Google GTX → **MyMemory**. Chỉ ghi cache đĩa (`subtitles_cache/`, tối đa 100 video) khi dịch thực sự thành công, và cache RAM JS chỉ trả về khi `status === 'ready'`.
+2. **Bảo toàn ngôn ngữ gốc cho Song ngữ:** Luôn ưu tiên chọn track ngôn ngữ nói gốc làm `source`, tách độc lập **Hiện phụ đề Vietsub** và **Hiện phụ đề gốc** (mỗi khung chỉnh màu, cỡ chữ, nền và kéo thả khóa biên trong `#movie_player`, lưu tọa độ `%` vào `config.json`).
+3. **Gắn nút trên thanh player Delhi Modern:** Luôn chèn nút tùy chỉnh vào `(insertBeforeEl && insertBeforeEl.parentNode) || rightControls` với kích thước chip tròn `34×34px` để không che nhãn `4K` hay các nút bên cạnh.
+4. **Cô lập cuộn Sidebar & làm sạch phụ đề:** Thay `el.scrollIntoView()` bằng `list.scrollTo(...)` để auto-scroll không làm cuộn trang YouTube bên ngoài; xóa sạch ký tự `>>` / `>>>` từ phụ đề ASR; tách nút tua `▶` sang bên phải mỗi dòng để copy text thoải mái; hỗ trợ xuất `.srt`/`.vtt`/`.txt` qua Rust IPC vào thư mục Downloads và tách riêng menu **Subtitles**.
+
+---
+
+## Vấn đề 18: Whisper AI cuốn chiếu toàn video qua MSE Tap, ghép mảnh WebM & ưu tiên phụ đề nguồn
+
+### Phát hiện & Cách xử lý (`src/stt.rs`, `src/subtitle.rs`, `assets/scripts/adblock_inject.js`, `assets/scripts/vietsub.js`)
+1. **Dịch cuốn chiếu cả video không bị ngắt ở giây 40:** Tải âm thanh từ `IOS` InnerTube bị lỗi `403` PO-Token sau ~35–40 giây (~10 câu đầu). Đã chuyển sang trích luồng âm thanh ngay từ `#movie_player` gốc qua `MediaSource.prototype.addSourceBuffer` **và** `ManagedMediaSource.prototype.addSourceBuffer` (WKWebView dùng `ManagedMediaSource` + `audio/webm; codecs="opus"`), gắn cờ `__ytMacHybridMs = true` để bỏ qua Fast Player, giải mã bằng `AudioContext.decodeAudioData()` → PCM 16 kHz gửi qua IPC.
+2. **Lỗi `Decoding failed` từ giây thứ 20 do mảnh WebM bị cắt nhỏ:** YouTube chia mỗi WebM Cluster 10s thành ~12 lần `appendBuffer`; các mảnh nối tiếp không có header `0x1F 0x43 0xB6 0x75`. Logic cũ gán nhầm timestamp rồi loại trùng làm rách Cluster. Đã sửa bằng cách chỉ mở segment mới khi gặp header thực (`0x1F 0x43 0xB6 0x75` hoặc `tfdt`), nối nguyên vẹn mọi mảnh tiếp theo vào `activeChunk.parts`, chỉ giải mã khi Cluster đã hoàn tất, và ghép đuôi 1.5s PCM (`48 KB`) giữa các cửa sổ (ưu tiên câu đầy đủ hơn khi gộp vùng chồng lấn).
+3. **Kiểm soát chặt RAM & tắt trên Live Stream:** `WhisperSttEngine` chỉ tải 1 lần `ggml-tiny-q5_1.bin` (~31 MB), lazy-load `WhisperContext` (Metal GPU trên macOS), giải phóng `WhisperState` ngay sau mỗi cửa sổ, tự động xả toàn bộ mô hình sau 60 giây nhàn rỗi (hoặc khi tắt phụ đề / bấm menu), và tắt hoàn toàn Whisper + MSE Tap trên video đang phát trực tiếp (`isLiveStream()` / `.ytp-live`).
+4. **Đa ngôn ngữ & ưu tiên phụ đề thủ công hơn ASR:** Bổ sung dropdown **Ngôn ngữ nguồn** động theo từng video (`Auto detect` + các track thực tế) và **Ngôn ngữ đích** (13 ngôn ngữ, mặc định Tiếng Việt), tự động bỏ qua dịch khi nguồn và đích giống nhau. Luôn ưu tiên track thủ công hơn ASR (khắc phục MV như `SX_ViT4Ra7k` bị ASR nhận diện nhầm tiếng hát thành tiếng Indonesia `a.id`) và khớp chuẩn các biến thể tiếng Trung (`zh` / `zh-CN` ↔ `zh-Hans` / `zh-Hant`).
+
+
 
 

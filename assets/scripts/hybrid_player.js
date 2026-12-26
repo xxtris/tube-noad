@@ -429,7 +429,7 @@
       /* Hide YouTube chrome/watermarks/spinners while Fast Player is active,
          but keep .html5-video-container visible underneath so crossfade dissolves
          directly onto the live native video frame with ZERO black flash! */
-      #movie_player:has(#__yt_mac_hybrid_root__) > :not(#__yt_mac_hybrid_root__):not(.html5-video-container) {
+      #movie_player:has(#__yt_mac_hybrid_root__) > :not(#__yt_mac_hybrid_root__):not(.html5-video-container):not(#__yt_mac_vietsub_overlay__):not(#__yt_mac_origsub_overlay__):not(#__yt_mac_vietsub_popup__) {
         visibility: hidden !important;
         opacity: 0 !important;
         pointer-events: none !important;
@@ -742,6 +742,27 @@
       ccBtn.style.opacity = '0.35';
     }
 
+    const vietsubBtn = document.createElement('button');
+    vietsubBtn.id = '__yt_mac_hybrid_vs_btn__';
+    vietsubBtn.className = '__yt_mac_icon_btn__';
+    vietsubBtn.title = 'Phụ đề dịch';
+    const vsPill = document.createElement('span');
+    vsPill.className = '__yt_mac_vs_pill__';
+    if (typeof window.__YT_MAC_MAKE_VIETSUB_ICON__ === 'function') {
+      vsPill.appendChild(window.__YT_MAC_MAKE_VIETSUB_ICON__());
+    }
+    vietsubBtn.appendChild(vsPill);
+    const subCfg = window.__YT_MAC_CONFIG__ && window.__YT_MAC_CONFIG__.subtitle;
+    if (subCfg && (subCfg.enabled || subCfg.bilingual)) {
+      vietsubBtn.classList.add('vs-active');
+    }
+    vietsubBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (typeof window.__YT_MAC_TOGGLE_VIETSUB_POPUP__ === 'function') {
+        window.__YT_MAC_TOGGLE_VIETSUB_POPUP__();
+      }
+    });
+
     const settingsBtn = document.createElement('button');
     settingsBtn.className = '__yt_mac_icon_btn__';
     settingsBtn.title = 'Settings';
@@ -776,7 +797,7 @@
     fsBtn.title = 'Full screen (f)';
     setBtnIcon(fsBtn, 'fullscreen');
 
-    right.append(ccBtn, settingsBtn, loopBtn, pipBtn, theaterBtn, fsBtn);
+    right.append(vietsubBtn, ccBtn, settingsBtn, loopBtn, pipBtn, theaterBtn, fsBtn);
     row.append(left, right);
     controls.append(progressWrap, row);
 
@@ -851,6 +872,7 @@
 
     // MSE pipeline state
     const ms = new MediaSource();
+    ms.__ytMacHybridMs = true;
     objectUrl = URL.createObjectURL(ms);
     video.src = objectUrl;
 

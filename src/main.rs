@@ -8,15 +8,18 @@ mod config;
 mod innertube;
 mod menu;
 mod sponsorblock;
+mod stt;
+mod subtitle;
 mod tracker;
 
 use base64::Engine as _;
-use config::AppConfig;
+use config::{AppConfig, SubtitleSettings};
 use innertube::{HybridStreamInfo, InnerTubeClient};
 use muda::MenuEvent;
 use serde::Deserialize;
 use sponsorblock::{SponsorBlockClient, SponsorSegment};
 use std::sync::{Arc, Mutex};
+use subtitle::{RawCaptionCue, SubtitleEngine, SubtitleUpdatePayload};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -87,6 +90,9 @@ enum UserEvent {
         req_id: u64,
         data_b64: Option<String>,
     },
+    SubtitleUpdate(SubtitleUpdatePayload),
+    SyncSubtitleMenus(SubtitleSettings),
+    ExportDone { ok: bool, message: String },
     ExitTest,
 }
 
@@ -115,13 +121,44 @@ enum IpcMessage {
     PipState { active: bool },
     #[serde(rename = "restore_window")]
     RestoreWindow,
+    #[serde(rename = "subtitle_fetch")]
+    SubtitleFetch {
+        video_id: String,
+        #[serde(default)]
+        start_sec: f64,
+        #[serde(default)]
+        target_lang: Option<String>,
+        #[serde(default)]
+        source_lang_override: Option<String>,
+        #[serde(default)]
+        fallback_cues: Option<Vec<RawCaptionCue>>,
+        #[serde(default)]
+        fallback_lang: Option<String>,
+        #[serde(default)]
+        allow_stt: bool,
+    },
+    #[serde(rename = "subtitle_update_settings")]
+    SubtitleUpdateSettings { settings: SubtitleSettings },
+    #[serde(rename = "subtitle_cursor")]
+    SubtitleCursor { sec: f64 },
+    #[serde(rename = "subtitle_stt_window")]
+    SubtitleSttWindow {
+        video_id: String,
+        window_start_sec: f64,
+        #[serde(default)]
+        target_lang: Option<String>,
+        pcm_i16_b64: String,
+    },
+    #[serde(rename = "subtitle_export")]
+    SubtitleExport { filename: String, content: String },
     #[serde(rename = "debug_log")]
     DebugLog { message: String },
 }
 
 fn build_init_config_script(cfg: &AppConfig, boot_id: u128) -> String {
+    let sub_json = serde_json::to_string(&cfg.subtitle).unwrap_or_else(|_| "{}".to_string());
     format!(
-        "window.__YT_MAC_BOOT_ID__ = {boot_id}; window.__YT_MAC_CONFIG__ = {{ adblockEnabled: {}, sponsorblockEnabled: {}, hideShorts: {}, adTrackingEnabled: {}, hybridPlayerEnabled: {} }};",
+        "window.__YT_MAC_BOOT_ID__ = {boot_id}; window.__YT_MAC_CONFIG__ = {{ adblockEnabled: {}, sponsorblockEnabled: {}, hideShorts: {}, adTrackingEnabled: {}, hybridPlayerEnabled: {}, subtitle: {sub_json} }};",
         cfg.adblock_enabled,
         cfg.sponsorblock_enabled,
         cfg.hide_shorts,
@@ -163,6 +200,7 @@ fn main() -> wry::Result<()> {
     let runtime = tokio::runtime::Runtime::new().expect("Failed to initialize Tokio runtime");
     let sb_client = SponsorBlockClient::new();
     let innertube_client = InnerTubeClient::new();
+    let subtitle_engine = SubtitleEngine::new(innertube_client.clone());
     let ad_tracker = AdTracker::new();
     let app_config = Arc::new(Mutex::new(AppConfig::load()));
 
@@ -332,10 +370,15 @@ fn main() -> wry::Result<()> {
             }}
             const loopBtn = document.getElementById('__yt_mac_loop_btn__');
             const pipBtn = document.getElementById('__yt_mac_pip_btn__');
+            const vsBtn = document.getElementById('__yt_mac_vietsub_btn__');
             const rc = document.querySelector('#movie_player .ytp-right-controls');
             const lr = loopBtn ? loopBtn.getBoundingClientRect() : null;
             const pr = pipBtn ? pipBtn.getBoundingClientRect() : null;
-            log('FINAL_STATE mode=' + (hv ? 'HYBRID' : 'NATIVE') + ' url=' + location.pathname + ' playing=' + loggedPlay + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' rc=' + Boolean(rc) + ' rcKids=' + (rc ? rc.children.length : -1) + ' loop=' + (lr ? Math.round(lr.width) + 'x' + Math.round(lr.height) + '@' + Math.round(lr.left) : 'none') + ' pip=' + (pr ? Math.round(pr.width) + 'x' + Math.round(pr.height) + '@' + Math.round(pr.left) : 'none') + ' pipEn=' + Boolean(document.pictureInPictureEnabled));
+            const vr = vsBtn ? vsBtn.getBoundingClientRect() : null;
+            const mseDbg = window.__YT_MAC_MSE_DEBUG__ ? JSON.stringify(window.__YT_MAC_MSE_DEBUG__()) : 'none';
+            const stEl = document.getElementById('__yt_mac_vietsub_status__');
+            const sbItems = document.querySelectorAll('.__yt_mac_sb_item__').length;
+            log('FINAL_STATE mode=' + (hv ? 'HYBRID' : 'NATIVE') + ' url=' + location.pathname + ' playing=' + loggedPlay + ' t=' + (v ? v.currentTime.toFixed(2) : 'none') + ' mse=' + mseDbg + ' sbItems=' + sbItems + ' st=' + JSON.stringify(stEl ? stEl.textContent : 'none'));
           }}, {final_ms});
         }})();
         "#,
@@ -354,11 +397,12 @@ fn main() -> wry::Result<()> {
     let init_script = {
         let cfg = app_config.lock().unwrap();
         format!(
-            "{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}",
             build_init_config_script(&cfg, boot_id),
             blocker::ADBLOCK_SCRIPT,
             blocker::SPONSORBLOCK_SCRIPT,
             blocker::HYBRID_PLAYER_SCRIPT,
+            blocker::VIETSUB_SCRIPT,
             test_probe_script
         )
     };
@@ -368,6 +412,7 @@ fn main() -> wry::Result<()> {
     let ipc_rt = runtime.handle().clone();
     let ipc_sb = sb_client.clone();
     let ipc_it = innertube_client.clone();
+    let ipc_sub = subtitle_engine.clone();
     let ipc_tracker = ad_tracker.clone();
     let ipc_cfg = Arc::clone(&app_config);
 
@@ -502,6 +547,112 @@ fn main() -> wry::Result<()> {
                 Ok(IpcMessage::RestoreWindow) => {
                     let _ = ipc_proxy.send_event(UserEvent::RestoreWindow);
                 }
+                Ok(IpcMessage::SubtitleFetch {
+                    video_id,
+                    start_sec,
+                    target_lang,
+                    source_lang_override,
+                    fallback_cues,
+                    fallback_lang,
+                    allow_stt,
+                }) => {
+                    let resolved_target = target_lang
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| ipc_cfg.lock().unwrap().subtitle.target_lang.clone());
+                    let engine = ipc_sub.clone();
+                    let ev_proxy = ipc_proxy.clone();
+                    ipc_rt.spawn(async move {
+                        engine
+                            .run_job(
+                                video_id,
+                                start_sec,
+                                resolved_target,
+                                source_lang_override,
+                                fallback_cues,
+                                fallback_lang,
+                                allow_stt,
+                                move |update| {
+                                    let _ = ev_proxy.send_event(UserEvent::SubtitleUpdate(update));
+                                },
+                            )
+                            .await;
+                    });
+                }
+                Ok(IpcMessage::SubtitleUpdateSettings { settings }) => {
+                    let all_off = !settings.enabled && !settings.bilingual && !settings.sidebar_open;
+                    {
+                        let mut cfg = ipc_cfg.lock().unwrap();
+                        cfg.subtitle = settings.clone();
+                        let _ = cfg.save();
+                    }
+                    if all_off {
+                        let engine = ipc_sub.clone();
+                        ipc_rt.spawn(async move {
+                            engine.unload_stt_now().await;
+                        });
+                    }
+                    let _ = ipc_proxy.send_event(UserEvent::SyncSubtitleMenus(settings));
+                }
+                Ok(IpcMessage::SubtitleCursor { sec }) => {
+                    ipc_sub.update_playback_cursor(sec);
+                }
+                Ok(IpcMessage::SubtitleSttWindow {
+                    video_id,
+                    window_start_sec,
+                    target_lang,
+                    pcm_i16_b64,
+                }) => {
+                    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&pcm_i16_b64) {
+                        let resolved_target = target_lang
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| ipc_cfg.lock().unwrap().subtitle.target_lang.clone());
+                        let engine = ipc_sub.clone();
+                        let ev_proxy = ipc_proxy.clone();
+                        ipc_rt.spawn(async move {
+                            engine
+                                .process_mse_stt_window(
+                                    video_id,
+                                    window_start_sec,
+                                    resolved_target,
+                                    bytes,
+                                    move |update| {
+                                        let _ = ev_proxy.send_event(UserEvent::SubtitleUpdate(update));
+                                    },
+                                )
+                                .await;
+                        });
+                    }
+                }
+                Ok(IpcMessage::SubtitleExport { filename, content }) => {
+                    let safe_name: String = filename
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
+                        .collect();
+                    let final_name = if safe_name.is_empty() {
+                        "tubenoad_subtitles.srt".to_string()
+                    } else {
+                        safe_name
+                    };
+                    let dir = dirs::download_dir()
+                        .or_else(dirs::desktop_dir)
+                        .unwrap_or_else(|| std::path::PathBuf::from("."));
+                    let target = dir.join(&final_name);
+                    let ev_proxy = ipc_proxy.clone();
+                    match std::fs::write(&target, content) {
+                        Ok(_) => {
+                            let _ = ev_proxy.send_event(UserEvent::ExportDone {
+                                ok: true,
+                                message: format!("Đã lưu: {}", target.display()),
+                            });
+                        }
+                        Err(e) => {
+                            let _ = ev_proxy.send_event(UserEvent::ExportDone {
+                                ok: false,
+                                message: format!("Lỗi xuất file: {e}"),
+                            });
+                        }
+                    }
+                }
                 Ok(IpcMessage::DebugLog { message }) => {
                     println!("{}", message);
                 }
@@ -602,6 +753,29 @@ fn main() -> wry::Result<()> {
                 };
                 let _ = webview.evaluate_script(&js);
             }
+            Event::UserEvent(UserEvent::SubtitleUpdate(payload)) => {
+                if let Ok(json_str) = serde_json::to_string(&payload) {
+                    let js = format!(
+                        "if (window.__YT_MAC_SUBTITLE_UPDATE__) {{ window.__YT_MAC_SUBTITLE_UPDATE__({}); }}",
+                        json_str
+                    );
+                    let _ = webview.evaluate_script(&js);
+                }
+            }
+            Event::UserEvent(UserEvent::SyncSubtitleMenus(sub)) => {
+                menus.toggle_vietsub.set_checked(sub.enabled);
+                menus.toggle_orig_sub.set_checked(sub.bilingual);
+                menus.toggle_sub_sidebar.set_checked(sub.sidebar_open);
+            }
+            Event::UserEvent(UserEvent::ExportDone { ok, message }) => {
+                if let Ok(msg_json) = serde_json::to_string(&message) {
+                    let js = format!(
+                        "if (window.__YT_MAC_SUBTITLE_EXPORT_DONE__) {{ window.__YT_MAC_SUBTITLE_EXPORT_DONE__({}, {}); }}",
+                        ok, msg_json
+                    );
+                    let _ = webview.evaluate_script(&js);
+                }
+            }
             Event::UserEvent(UserEvent::Menu(menu_event)) => {
                 let id = menu_event.id();
                 if id == menus.go_home.id() {
@@ -687,6 +861,57 @@ fn main() -> wry::Result<()> {
                     let _ = webview.evaluate_script(
                         "try { sessionStorage.clear(); } catch(_) {} setTimeout(() => window.location.reload(), 400);",
                     );
+                } else if id == menus.toggle_vietsub.id() {
+                    let enabled = menus.toggle_vietsub.is_checked();
+                    let sub_json = {
+                        let mut cfg = app_config.lock().unwrap();
+                        cfg.subtitle.enabled = enabled;
+                        let _ = cfg.save();
+                        serde_json::to_string(&cfg.subtitle).unwrap_or_else(|_| "{}".to_string())
+                    };
+                    let _ = webview.evaluate_script(&format!(
+                        "window.__YT_MAC_SYNC_SUBTITLE_SETTINGS__ && window.__YT_MAC_SYNC_SUBTITLE_SETTINGS__({});",
+                        sub_json
+                    ));
+                } else if id == menus.toggle_orig_sub.id() {
+                    let enabled = menus.toggle_orig_sub.is_checked();
+                    let sub_json = {
+                        let mut cfg = app_config.lock().unwrap();
+                        cfg.subtitle.bilingual = enabled;
+                        let _ = cfg.save();
+                        serde_json::to_string(&cfg.subtitle).unwrap_or_else(|_| "{}".to_string())
+                    };
+                    let _ = webview.evaluate_script(&format!(
+                        "window.__YT_MAC_SYNC_SUBTITLE_SETTINGS__ && window.__YT_MAC_SYNC_SUBTITLE_SETTINGS__({});",
+                        sub_json
+                    ));
+                } else if id == menus.toggle_sub_sidebar.id() {
+                    let open = menus.toggle_sub_sidebar.is_checked();
+                    let sub_json = {
+                        let mut cfg = app_config.lock().unwrap();
+                        cfg.subtitle.sidebar_open = open;
+                        let _ = cfg.save();
+                        serde_json::to_string(&cfg.subtitle).unwrap_or_else(|_| "{}".to_string())
+                    };
+                    let _ = webview.evaluate_script(&format!(
+                        "window.__YT_MAC_SYNC_SUBTITLE_SETTINGS__ && window.__YT_MAC_SYNC_SUBTITLE_SETTINGS__({});",
+                        sub_json
+                    ));
+                } else if id == menus.open_sub_cache_dir.id() {
+                    subtitle_engine.open_cache_dir_in_os();
+                } else if id == menus.clear_sub_cache.id() {
+                    let sub_cache = subtitle_engine.clone();
+                    runtime.spawn(async move {
+                        sub_cache.clear_cache().await;
+                    });
+                    let _ = webview.evaluate_script(
+                        "window.__YT_MAC_CLEAR_SUBTITLE_CACHE__ && window.__YT_MAC_CLEAR_SUBTITLE_CACHE__();",
+                    );
+                } else if id == menus.unload_whisper.id() {
+                    let sub_engine = subtitle_engine.clone();
+                    runtime.spawn(async move {
+                        sub_engine.unload_stt_now().await;
+                    });
                 }
             }
             _ => {}
