@@ -14,6 +14,8 @@ Mọi bản build mới từ GitHub Actions đều được tự động cập n
 | **Windows (x64)** | [TubeNoad-Windows-x64.zip](https://github.com/xxtris/tube-noad/releases/latest/download/TubeNoad-Windows-x64.zip) | Giải nén và chạy `TubeNoad.exe` |
 
 > Xem tất cả các phiên bản tại [GitHub Releases](https://github.com/xxtris/tube-noad/releases).
+>
+> **Phiên bản Mobile & Android TV:** Cần bản cho **Android, iOS hoặc Android TV (Xiaomi Mi Box S)**? Xem repo **[TubeNoadMobileTV](https://github.com/xxtris/tube-noad-mtv)**.
 
 ## Kiến trúc & Cơ chế hoạt động
 

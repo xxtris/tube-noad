@@ -14,6 +14,8 @@ Every push to `main` automatically builds and updates the latest macOS and Windo
 | **Windows (x64)** | [TubeNoad-Windows-x64.zip](https://github.com/xxtris/tube-noad/releases/latest/download/TubeNoad-Windows-x64.zip) | Unzip and run `TubeNoad.exe` |
 
 > View all releases at [GitHub Releases](https://github.com/xxtris/tube-noad/releases).
+>
+> **Mobile & Android TV version:** Looking for **Android, iOS, or Android TV (Xiaomi Mi Box S)**? Check out **[TubeNoadMobileTV](https://github.com/xxtris/tube-noad-mtv)**.
 
 ## Architecture & How It Works
 
